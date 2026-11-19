@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: venue-environment-monitor
+    runtime: node
+    plan: free
+    buildCommand: node --version
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: 24.22.3
+      - key: NODE_ENV
+        value: production
+      - key: DEVICE_API_KEY
+        generateValue: true
+      - key: DASHBOARD_PASSWORD
+        generateValue: true
