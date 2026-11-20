@@ -5,5 +5,5 @@ export function cardState(metric, offline=false) {
   const ready=metric.forecast?.state==='ready' && Number.isFinite(metric.forecast.estimate);
   if(!ready)return {actual:'green',forecast:'neutral',label:'Below threshold; forecast learning'};
   if(metric.forecast.estimate<=metric.current*.5)return {actual:'amber',forecast:'amber',label:'Forecast is 50% or less of actual'};
-  return {actual:'green',forecast:'green',label:'Within the card colour rules'};
+  return {actual:'green',forecast:'green',label:'Normal'};
 }
