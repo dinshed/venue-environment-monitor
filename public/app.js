@@ -1,8 +1,9 @@
+import {cardState} from '/card-state.js';
 const $=id=>document.getElementById(id);
 let readings=[],busy=false;
 const labels={temperature:'Temperature',humidity:'Humidity',mqRaw:'MQ-135 raw'};
-const units={temperature:' C',humidity:'%',mqRaw:' raw'};
-const statuses={current_exceedance:'Above limit now',predictive_warning:'Predictive warning',watch:'Forecast watch',normal:'No crossing predicted',learning:'Learning',missing:'Sensor unavailable',offline:'Sensor offline',insufficient_data:'Waiting for data'};
+const units={temperature:'\u00b0C',humidity:'%',mqRaw:' raw'};
+const statuses={current_exceedance:'At or above threshold',predictive_warning:'Predictive warning',watch:'Forecast watch',normal:'No crossing predicted',learning:'Learning',missing:'Sensor unavailable',offline:'Sensor offline',insufficient_data:'Waiting for data'};
 const format=(value,key)=>Number.isFinite(value)?(key==='mqRaw'?value.toFixed(0):value.toFixed(1))+units[key]:'Unavailable';
 const precise=(value,key)=>Number.isFinite(value)?value.toFixed(key==='mqRaw'?1:2)+units[key]:'Unavailable';
 const showLogin=()=>{$('login').hidden=false;$('dashboard').hidden=true;$('logout').hidden=true;$('connection').textContent='Sign in required';};
@@ -19,18 +20,33 @@ function draw(){chart('climate',[{key:'temperature',color:'#287d70'},{key:'humid
 function predictions(assessment){
   const a=assessment||{status:'insufficient_data',metrics:{}};
   $('predictionStatus').textContent=statuses[a.status]||'Forecast unavailable';$('predictionPanel').dataset.status=a.status;
-  const summaries={current_exceedance:'One or more live readings already exceed your demonstration limits. The forecasts below separately show the outlook.',predictive_warning:'A learned forecast has remained above a limit, including its error band, for at least three distinct uploads. This is an early warning before a measured crossing.',watch:'A forecast suggests a crossing, but the error band or persistence checks do not yet support a predictive warning.',normal:'No crossing is predicted in five minutes for the available sensors. This is not a safety guarantee.',learning:'The model is collecting five-minute outcomes. Current exceedances can still be reported while it learns.',missing:'A sensor is unavailable. Review the individual results; missing values are not treated as normal.',offline:'Uploads are stale. Predictive alerts are paused until fresh readings arrive.',insufficient_data:'Waiting for sensor readings. Typically allow about 30 minutes of continuous history for model evaluation.'};
+  const summaries={current_exceedance:'One or more live readings are at or above your demonstration limits. The forecasts below separately show the outlook.',predictive_warning:'A learned forecast has remained above a limit, including its error band, for at least three distinct uploads. This is an early warning before a measured crossing.',watch:'A forecast suggests a crossing, but the error band or persistence checks do not yet support a predictive warning.',normal:'No crossing is predicted in five minutes for the available sensors. This is not a safety guarantee.',learning:'The model is collecting five-minute outcomes. Current exceedances can still be reported while it learns.',missing:'A sensor is unavailable. Review the individual results; missing values are not treated as normal.',offline:'Uploads are stale. Predictive alerts are paused until fresh readings arrive.',insufficient_data:'Waiting for sensor readings. Typically allow about 30 minutes of continuous history for model evaluation.'};
   $('predictionSummary').textContent=summaries[a.status]||'Forecast unavailable.';
   $('forecastTime').textContent=a.forecastFor?`Device ${a.deviceId} / forecast for ${new Date(a.forecastFor).toLocaleTimeString()} / based on ${new Date(a.asOf).toLocaleTimeString()}`:'';
-  $('predictions').replaceChildren(...Object.entries(a.metrics).map(([key,m])=>{
-    const box=document.createElement('section');box.className='prediction';box.dataset.status=m.status;
+  $('predictions').replaceChildren(...Object.keys(labels).map(key=>{
+    const m=a.metrics[key]||{current:null,threshold:{temperature:25,humidity:48,mqRaw:156}[key],forecast:{state:'insufficient_data',reason:'Waiting for sensor data.'}};
+    const f=m.forecast,tone=cardState(m,a.status==='offline'||m.status==='offline');
+    const box=document.createElement('section');box.className='sensor-comparison';
     const title=document.createElement('h3');title.textContent=labels[key];
-    const status=document.createElement('p');status.className='metric-status';status.textContent=statuses[m.status];
-    const value=document.createElement('p');value.className='forecast-value';value.textContent=m.forecast.state==='ready'?format(m.forecast.estimate,key):'Not ready';
-    const detail=document.createElement('p');detail.textContent=`Now: ${format(m.current,key)} / limit: >${format(m.threshold,key)}`;
-    const explanation=document.createElement('p');explanation.className='forecast-explanation';const f=m.forecast;
-    explanation.textContent=f.state==='ready'?`${f.model==='ridge_regression'?'Learned ridge regression':'Unchanged-value baseline'}. Error band ${precise(f.lower,key)} to ${precise(f.upper,key)}. Recent mean absolute error: ${precise(f.mae,key)}; baseline: ${precise(f.baselineMae,key)}. Evaluated on ${f.validationCount} historical outcomes. ${f.reason}${m.streak?` Sustained ${Math.min(m.streak,3)}/3 uploads.`:''}`:f.reason+(f.trainingCount!==undefined?` Training examples: ${f.trainingCount}/${f.requiredTrainingCount}.`:'');
-    box.append(title,status,value,detail,explanation);return box;
+    const pair=document.createElement('div');pair.className='card-pair';
+    const actual=document.createElement('article');actual.className='reading-card';actual.dataset.tone=tone.actual;
+    const actualLabel=document.createElement('p');actualLabel.className='reading-label';actualLabel.textContent='ACTUAL / NOW';
+    const actualValue=document.createElement('h4');actualValue.className='reading-value';actualValue.textContent=format(m.current,key);
+    const actualStatus=document.createElement('p');actualStatus.className='card-status';actualStatus.textContent=tone.actual==='neutral'?'Data unavailable':tone.label;
+    const limit=document.createElement('p');limit.className='card-detail';limit.textContent=`Threshold: ${format(m.threshold,key)} or above`;
+    actual.append(actualLabel,actualValue,actualStatus,limit);
+    const forecast=document.createElement('article');forecast.className='reading-card';forecast.dataset.tone=tone.forecast;
+    const forecastLabel=document.createElement('p');forecastLabel.className='reading-label';forecastLabel.textContent='FORECAST / +5 MIN';
+    const forecastValue=document.createElement('h4');forecastValue.className='reading-value';forecastValue.textContent=f.state==='ready'?format(f.estimate,key):'Not ready';
+    const forecastStatus=document.createElement('p');forecastStatus.className='card-status';forecastStatus.textContent=tone.actual==='red'?tone.label:tone.forecast==='amber'?tone.label:statuses[m.status]||'Waiting for data';
+    const note=document.createElement('p');note.className='card-detail';note.textContent=f.state==='ready'?`Error band: ${precise(f.lower,key)} to ${precise(f.upper,key)}`:f.reason;
+    forecast.append(forecastLabel,forecastValue,forecastStatus,note);
+    pair.append(actual,forecast);
+    const details=document.createElement('details');details.className='model-details';
+    const summary=document.createElement('summary');summary.textContent='Forecast details';
+    const explanation=document.createElement('p');explanation.className='forecast-explanation';
+    explanation.textContent=f.state==='ready'?`${f.model==='ridge_regression'?'Learned ridge regression':'Unchanged-value baseline'}. Recent mean absolute error: ${precise(f.mae,key)}; baseline: ${precise(f.baselineMae,key)}. Evaluated on ${f.validationCount} historical outcomes. ${f.reason}${m.streak?` Sustained ${Math.min(m.streak,3)}/3 uploads.`:''}`:f.reason+(f.trainingCount!==undefined?` Training examples: ${f.trainingCount}/${f.requiredTrainingCount}.`:'');
+    details.append(summary,explanation);box.append(title,pair,details);return box;
   }));
 }
 async function refresh(){
@@ -40,7 +56,6 @@ async function refresh(){
     const data=await res.json();readings=data.readings;$('login').hidden=true;$('dashboard').hidden=false;$('logout').hidden=false;
     const last=readings.at(-1),age=last?(Date.now()-Date.parse(last.receivedAt))/1000:Infinity;
     $('connection').textContent=age<=45?'Receiving data':last?'Sensor offline':'Waiting for device';$('updated').textContent=last?'Received '+new Date(last.receivedAt).toLocaleString():'No readings received';
-    for(const key of Object.keys(labels))$(key).textContent=!last||last[key]===null?'-':key==='mqRaw'?last[key]:last[key].toFixed(1);
     $('motion').textContent=!last||last.motion===null?'Unknown':last.motion?'Detected':'No motion';
     $('notice').textContent=!last?'Connect your device to start monitoring.':age>45?'Readings are stale. Check device power, Wi-Fi and the USB bridge.':[last.temperature===null||last.humidity===null?'DHT22 reading unavailable.':'',last.mqRaw===null?'MQ-135 data missing or stale.':'',last.motion===null?'PIR is settling.':''].filter(Boolean).join(' ');
     $('rows').replaceChildren(...readings.slice(-12).reverse().map(r=>{const tr=document.createElement('tr');for(const value of [new Date(r.receivedAt).toLocaleString(),r.deviceId,r.temperature??'-',r.humidity??'-',r.mqRaw??'-',r.motion===null?'Unknown':r.motion?'Yes':'No']){const td=document.createElement('td');td.textContent=value;tr.append(td);}return tr;}));predictions(data.assessment);draw();
@@ -50,3 +65,4 @@ $('login').addEventListener('submit',async e=>{e.preventDefault();$('loginError'
 $('logout').onclick=async()=>{await fetch('/api/logout',{method:'POST'});readings=[];showLogin();};
 $('export').onclick=()=>{const fields=['receivedAt','deviceId','temperature','humidity','mqRaw','motion'];const csv=[fields.join(','),...readings.map(r=>fields.map(f=>r[f]??'').join(','))].join('\r\n');const url=URL.createObjectURL(new Blob([csv],{type:'text/csv'})),a=document.createElement('a');a.href=url;a.download='venue-readings.csv';a.click();URL.revokeObjectURL(url);};
 window.addEventListener('resize',()=>{if(!$('dashboard').hidden)draw();});refresh();setInterval(refresh,5000);
+

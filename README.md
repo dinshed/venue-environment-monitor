@@ -1,6 +1,6 @@
 # Venue environment monitor
 
-Activity-aware indoor monitoring with an Arduino Uno, ESP8266 NodeMCU, DHT22, PIR and MQ-135. This repository adds a private dashboard, authenticated sensor ingestion, and supervised five-minute forecasting with predictive dashboard alerts. Fictional limits: temperature >25 C, humidity >48%, MQ-135 raw >156. See [PREDICTIVE_MONITORING.md](PREDICTIVE_MONITORING.md) for training, evaluation, data requirements and alert rules. Remote LED control and activity-specific limit profiles are not implemented yet.
+Activity-aware indoor monitoring with an Arduino Uno, ESP8266 NodeMCU, DHT22, PIR and MQ-135. This repository adds a private dashboard, authenticated sensor ingestion, and supervised five-minute forecasting with predictive dashboard alerts. Fictional limits: temperature >=25 C, humidity >=48%, MQ-135 raw >=156. See [PREDICTIVE_MONITORING.md](PREDICTIVE_MONITORING.md) for training, evaluation, data requirements and alert rules. Remote LED control and activity-specific limit profiles are not implemented yet.
 
 ## Current hardware path
 
@@ -43,3 +43,4 @@ Certificate setup references: [ESP8266 certificate store example](https://github
 ```
 
 Temperature range −40–80 °C, humidity 0–100%, MQ integer 0–1023, motion boolean. Each measurement may be null when unavailable. Missing fields are rejected. `GET /api/readings` requires dashboard login. `GET /health` is public and contains no readings. Dashboard uses an eight-hour HttpOnly session cookie and serves no external scripts or trackers.
+

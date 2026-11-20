@@ -1,6 +1,6 @@
 # Predictive monitoring
 
-The dashboard now separates live exceedances from five-minute forecasts. Fictional limits are strictly above 25 C, 48% humidity and 156 MQ-135 raw units. They are not validated health, air-quality or venue safety limits.
+The dashboard now separates live exceedances from five-minute forecasts. Fictional limits are reached at 25 C, 48% humidity and 156 MQ-135 raw units; equality counts as a current exceedance. They are not validated health, air-quality or venue safety limits.
 
 ## Learned model
 
@@ -16,9 +16,9 @@ The error band uses the 90th percentile absolute holdout error, with minimum hal
 
 | State | Meaning |
 | --- | --- |
-| Above limit now | Latest valid measurement is strictly above the selected fictional limit. |
+| Above limit now | Latest valid measurement is at or above the selected fictional limit. |
 | Forecast watch | Five-minute estimate is above the limit, but uncertainty or persistence checks have not cleared. |
-| Predictive warning | Current measurement is at/below the limit, a selected learned model's entire error band is above it, and this has persisted across three distinct consecutive uploads. |
+| Predictive warning | Current measurement is below the limit, a selected learned model's entire error band is above it, and this has persisted across three distinct consecutive uploads. |
 | No crossing predicted | Available five-minute forecasts do not exceed the limits; this is not a safety guarantee. |
 | Learning | Not enough continuous labelled history for model evaluation. |
 | Sensor unavailable/offline | Null sensor value or uploads over 45 seconds old; predictive warnings are paused. |
@@ -34,3 +34,9 @@ Render free storage remains temporary: if readings are lost on restart/deploymen
 Run `npm test`. Tests cover advance warning on a rising simulated series before the limit is crossed, three-upload persistence, refreshes not advancing warnings, purged chronological evaluation, baseline selection for flat conditions, strict threshold equality, current exceedances, missing sensors, outages and device isolation. These are functional tests, not measured real-world forecast accuracy.
 
 Method references: [ridge regression](https://scikit-learn.org/stable/modules/generated/sklearn.linear_model.Ridge.html) and [time-ordered validation with a gap](https://scikit-learn.org/stable/modules/generated/sklearn.model_selection.TimeSeriesSplit.html). These describe the methods; this project does not depend on scikit-learn.
+
+## Paired cards and colours
+
+Each sensor shows separate Actual and Forecast (+5 min) cards side by side. For fresh data, both cards turn red when actual >= threshold, even while the forecast is learning. Otherwise, when a forecast is available and forecast <= 0.5 * actual, both cards are amber. Other available values are green. Missing/stale actual data makes both cards neutral; a missing/learning forecast stays neutral when the actual is below threshold.
+
+These requested display colours are independent of learned predictive-warning labels. In particular, the amber rule means a forecast at most half the actual, not a forecast within 50% of the threshold, nor a 50% probability. Existing predictive warnings and forecast-watch labels remain available even when the paired card colour follows another display rule.

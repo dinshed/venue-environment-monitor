@@ -75,7 +75,7 @@ export function createApp({deviceKey, dashboardPassword, dbPath=':memory:', secu
         const limit=Math.max(1,Math.min(1000,Number(url.searchParams.get('limit'))||300));
         return send(200,{readings:recent.all(Math.floor(limit)).reverse().map(x=>({...x,motion:x.motion===null?null:Boolean(x.motion)})),assessment:assessment()});
       }
-      const files={'/':['index.html','text/html'],'/app.js':['app.js','text/javascript'],'/style.css':['style.css','text/css']};
+      const files={'/':['index.html','text/html'],'/app.js':['app.js','text/javascript'],'/card-state.js':['card-state.js','text/javascript'],'/style.css':['style.css','text/css']};
       if(req.method==='GET' && files[url.pathname]) {
         const [file,type]=files[url.pathname];res.writeHead(200,{'Content-Type':type});return res.end(readFileSync(join(root,'public',file)));
       }

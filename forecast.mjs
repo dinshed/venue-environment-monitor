@@ -107,13 +107,13 @@ export class ForecastEngine {
       if(stale || !Number.isFinite(current) || !rows.length)forecast={state:stale?'offline':'missing',reason:stale?'Sensor uploads are stale.':'Current sensor reading is unavailable.'};
       else if(previous?.sample===latest.receivedAt)forecast=previous.forecast;
       else forecast=forecastMetric(rows,key);
-      const strong=forecast.state==='ready' && forecast.model==='ridge_regression' && current<=LIMITS[key] && forecast.lower>LIMITS[key];
+      const strong=forecast.state==='ready' && forecast.model==='ridge_regression' && current<LIMITS[key] && forecast.lower>LIMITS[key];
       let streak=0;
       if(strong){
         streak=previous?.sample===latest.receivedAt?previous.streak:
           previous && Date.parse(latest.receivedAt)-Date.parse(previous.sample)<=45_000?previous.streak+1:1;
       }
-      const status=stale?'offline':!Number.isFinite(current)?'missing':current>LIMITS[key]?'current_exceedance':
+      const status=stale?'offline':!Number.isFinite(current)?'missing':current>=LIMITS[key]?'current_exceedance':
         streak>=3?'predictive_warning':forecast.state==='ready' && forecast.estimate>LIMITS[key]?'watch':
           forecast.state==='ready'?'normal':'learning';
       metrics[key]={current,threshold:LIMITS[key],status,streak,forecast};

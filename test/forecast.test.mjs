@@ -25,9 +25,9 @@ test('flat conditions prefer baseline and do not produce a predictive warning',(
   assert.equal(a.status,'normal');assert.equal(a.metrics.temperature.forecast.model,'persistence_baseline');
   assert.equal(a.metrics.temperature.forecast.estimate,24);
 });
-test('current exceedance, strict equality, missing data and stale uploads are distinct',()=>{
+test('threshold equality counts as a current exceedance; missing and stale are distinct',()=>{
   const engine=new ForecastEngine(),rows=series(5,()=>25);
-  let a=assess(engine,rows);assert.equal(a.metrics.temperature.status,'learning');
+  let a=assess(engine,rows);assert.equal(a.metrics.temperature.status,'current_exceedance');
   rows.at(-1).humidity=49;rows.at(-1).mqRaw=200;
   a=assess(new ForecastEngine(),rows);assert.equal(a.metrics.humidity.status,'current_exceedance');
   assert.equal(a.metrics.mqRaw.status,'current_exceedance');
