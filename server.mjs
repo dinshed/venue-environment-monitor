@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { timingSafeEqual, randomBytes, createHmac } from 'node:crypto';
 import { ForecastEngine } from './forecast.mjs';
+import { ValidationStore } from './validation.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 export function validateReading(x) {
@@ -31,6 +32,7 @@ export function createApp({deviceKey, dashboardPassword, dbPath=':memory:', secu
   const forDevice = db.prepare('SELECT * FROM readings WHERE deviceId=? ORDER BY id DESC LIMIT 1500');
   const latestDevice = db.prepare('SELECT deviceId FROM readings ORDER BY id DESC LIMIT 1');
   const forecastEngine = new ForecastEngine();
+  const validation = new ValidationStore(db);
   const assessment = () => {
     const device=latestDevice.get()?.deviceId;
     return forecastEngine.assess(device?forDevice.all(device).reverse():[]);
@@ -67,13 +69,20 @@ export function createApp({deviceKey, dashboardPassword, dbPath=':memory:', secu
         const receivedAt=new Date().toISOString();
         insert.run(receivedAt,x.deviceId,x.temperature,x.humidity,x.mqRaw,x.motion===null?null:Number(x.motion));
         db.exec('DELETE FROM readings WHERE id <= (SELECT MAX(id)-100000 FROM readings)');
-        assessment(); // Persistence advances only with distinct sensor samples.
+        validation.observe({...x,receivedAt});
+        validation.record(assessment()); // Log before any future measurement exists.
         return send(201,{ok:true,receivedAt});
       }
       if(req.method==='GET' && url.pathname==='/api/readings') {
         if(!loggedIn) return send(401,{error:'Please sign in'});
         const limit=Math.max(1,Math.min(1000,Number(url.searchParams.get('limit'))||300));
-        return send(200,{readings:recent.all(Math.floor(limit)).reverse().map(x=>({...x,motion:x.motion===null?null:Boolean(x.motion)})),assessment:assessment()});
+        return send(200,{readings:recent.all(Math.floor(limit)).reverse().map(x=>({...x,motion:x.motion===null?null:Boolean(x.motion)})),assessment:assessment(),validation:validation.summary(latestDevice.get()?.deviceId)});
+      }
+      if(req.method==='GET' && url.pathname==='/api/validation/export') {
+        if(!loggedIn)return send(401,{error:'Please sign in'});
+        res.setHeader('Content-Disposition','attachment; filename="venue-forecast-validation.json"');
+        const device=latestDevice.get()?.deviceId;
+        return send(200,{exportedAt:new Date().toISOString(),summary:validation.summary(device),forecasts:validation.export(device)});
       }
       const files={'/':['index.html','text/html'],'/app.js':['app.js','text/javascript'],'/card-state.js':['card-state.js','text/javascript'],'/style.css':['style.css','text/css']};
       if(req.method==='GET' && files[url.pathname]) {

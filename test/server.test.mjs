@@ -9,6 +9,7 @@ test('authenticated ingestion, validation, private history and session login',as
     const upload=(data,key='device-test-secret')=>fetch(base+'/api/readings',{method:'POST',headers:{'Content-Type':'application/json','X-API-Key':key},body:JSON.stringify(data)});
     const sample={deviceId:'venue-01',temperature:24.5,humidity:60,mqRaw:320,motion:true};
     assert.equal((await fetch(base+'/api/readings')).status,401);
+    assert.equal((await fetch(base+'/api/validation/export')).status,401);
     assert.equal((await upload(sample,'wrong')).status,401);
     assert.equal((await upload({...sample,humidity:101})).status,400);
     assert.equal((await upload({...sample,mqRaw:3.2})).status,400);
@@ -22,6 +23,11 @@ test('authenticated ingestion, validation, private history and session login',as
     assert.deepEqual(history.assessment.thresholds,{temperature:25,humidity:48,mqRaw:156});
     assert.equal(history.assessment.horizonMinutes,5);
     assert.equal(history.assessment.metrics.temperature.status,'missing');
+    assert.equal(history.validation.matched,0);
+    assert.deepEqual(history.validation.groups,[]);
+    const exported=await fetch(base+'/api/validation/export',{headers:{Cookie:cookie}});
+    assert.equal(exported.status,200);assert.match(exported.headers.get('content-disposition'),/attachment/);
+    assert.deepEqual((await exported.json()).forecasts,[]);
     assert.equal((await fetch(base+'/api/readings',{headers:{Cookie:cookie+'tampered'}})).status,401);
     assert.equal((await fetch(base+'/')).status,200);
     assert.equal((await fetch(base+'/../server.mjs')).status,404);

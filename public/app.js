@@ -20,7 +20,7 @@ function chart(id,series,fixedMax){
   c.fillStyle='#7a8d81';if(!readings.length)c.fillText('Waiting for sensor readings',pad+15,95);else{c.fillText(new Date(first).toLocaleTimeString(),pad,h-5);const endLabel=new Date(last).toLocaleTimeString();c.fillText(endLabel,Math.max(pad,w-c.measureText(endLabel).width-8),h-5);}
 }
 function draw(){chart('climate',[{key:'temperature',color:'#287d70'},{key:'humidity',color:'#8c70b1'}]);chart('air',[{key:'mqRaw',color:'#c39842'}],1023);}
-const views={overview:['Overview','Environment overview','Your space, understood in real time.'],trends:['Sensor trends','Patterns over time','Explore how the environment and activity are changing.'],history:['Data log','The details behind the signal.','Review received measurements and export your latest samples.']};
+const views={overview:['Overview','Environment overview','Your space, understood in real time.'],trends:['Sensor trends','Patterns over time','Explore how the environment and activity are changing.'],history:['Data log','The details behind the signal.','Review received measurements and export your latest samples.'],validation:['Validation','Do the predictions hold up?','Compare saved forecasts with the readings that actually followed.']};
 document.querySelectorAll('[data-view]').forEach(button=>button.addEventListener('click',()=>{
   activeView=button.dataset.view;
   document.querySelectorAll('[data-view]').forEach(b=>{b.classList.toggle('active',b===button);if(b===button)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});
@@ -45,6 +45,23 @@ function telemetry(assessment,live){
   $('currentAlerts').textContent=live?metrics.filter(m=>Number.isFinite(m.current)&&m.current>=m.threshold).length:'-';
   $('forecastReady').textContent=`${live?metrics.filter(m=>m.forecast.state==='ready').length:0} / 3`;
   $('historyCount').textContent=`Showing latest ${Math.min(50,readings.length)} of ${readings.length} loaded readings. CSV exports all loaded readings.`;
+}
+function renderValidation(report){
+  const v=report||{matched:0,pending:0,expired:0,groups:[],recent:[]};
+  $('validationMatched').textContent=v.matched;$('validationPending').textContent=v.pending;$('validationExpired').textContent=v.expired;
+  $('validationSummary').textContent=v.matched?`Pilot evaluation for ${v.deviceId}. Scores below use ${v.evaluatedWindow} recently matched forecasts. This is evidence gathering, not a safety certification.`:
+    v.pending?'Forecasts are being recorded. Their first real outcomes can be checked five minutes after issue.':
+      'No scored forecasts yet. Once a sensor model is ready, new uploads save its predictions automatically. Comparisons start five minutes later.';
+  const row=values=>{const tr=document.createElement('tr');for(const value of values){const td=document.createElement('td');td.textContent=value;tr.append(td);}return tr;};
+  const empty=message=>{const tr=row([message]);tr.firstChild.colSpan=6;return tr;};
+  $('validationRows').replaceChildren(...(v.groups.length?v.groups.map(g=>row([
+    labels[g.sensor],g.model==='ridge_regression'?'Learned regression':'No-change baseline',g.count,
+    precise(g.mae,g.sensor),precise(g.baselineMae,g.sensor),g.improvementPercent===null?'N/A (zero baseline error)':g.improvementPercent.toFixed(1)+'%'
+  ])):[empty('Waiting for matched five-minute outcomes.')]));
+  $('validationRecent').replaceChildren(...(v.recent.length?v.recent.map(r=>row([
+    labels[r.sensor],new Date(r.issuedAt).toLocaleTimeString(),new Date(r.targetAt).toLocaleTimeString(),
+    precise(r.estimate,r.sensor),precise(r.actual,r.sensor),precise(Math.abs(r.estimate-r.actual),r.sensor)
+  ])):[empty('New predictions will appear here after an outcome is matched.')]));
 }
 function predictions(assessment){
   const a=assessment||{status:'insufficient_data',metrics:{}};
@@ -87,6 +104,7 @@ async function refresh(){
     const last=readings.at(-1),age=last?(Date.now()-Date.parse(last.receivedAt))/1000:Infinity;
     $('connection').textContent=age<=45?'Live connection':last?'Sensor offline':'Waiting for device';$('connection').dataset.state=age<=45?'live':last?'offline':'waiting';$('updated').textContent=last?new Date(last.receivedAt).toLocaleString():'No readings received';
     telemetry(data.assessment,age<=45);
+    renderValidation(data.validation);
     $('notice').textContent=!last?'Connect your device to start monitoring.':age>45?'Readings are stale. Check device power, Wi-Fi and the USB bridge.':[last.temperature===null||last.humidity===null?'DHT22 reading unavailable.':'',last.mqRaw===null?'MQ-135 data missing or stale.':'',last.motion===null?'PIR is settling.':''].filter(Boolean).join(' ');
     $('rows').replaceChildren(...readings.slice(-50).reverse().map(r=>{const tr=document.createElement('tr');for(const value of [new Date(r.receivedAt).toLocaleString(),r.deviceId,r.temperature===null?'-':r.temperature.toFixed(1),r.humidity===null?'-':r.humidity.toFixed(1),r.mqRaw??'-',r.motion===null?'Unknown':r.motion?'Detected':'Quiet']){const td=document.createElement('td');td.textContent=value;tr.append(td);}return tr;}));predictions(data.assessment);if(activeView==='trends')draw();
   }catch{$('connection').textContent='Connection interrupted';$('connection').dataset.state='offline';$('notice').textContent='Dashboard cannot reach the server. Displayed readings may be stale.';telemetry(null,false);predictions({status:'offline',metrics:{}});}finally{busy=false;}
@@ -94,5 +112,6 @@ async function refresh(){
 $('login').addEventListener('submit',async e=>{e.preventDefault();$('loginError').textContent='';try{const res=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:$('password').value})});if(!res.ok)throw Error('Sign-in failed. Check your password.');$('password').value='';await refresh();}catch(e){$('loginError').textContent=e.message;}});
 $('logout').onclick=async()=>{await fetch('/api/logout',{method:'POST'});readings=[];showLogin();};
 $('export').onclick=()=>{const fields=['receivedAt','deviceId','temperature','humidity','mqRaw','motion'];const csv=[fields.join(','),...readings.map(r=>fields.map(f=>r[f]??'').join(','))].join('\r\n');const url=URL.createObjectURL(new Blob([csv],{type:'text/csv'})),a=document.createElement('a');a.href=url;a.download='venue-readings.csv';a.click();URL.revokeObjectURL(url);};
+$('validationExport').onclick=()=>{const a=document.createElement('a');a.href='/api/validation/export';a.download='venue-forecast-validation.json';a.click();};
 window.addEventListener('resize',()=>{if(!$('dashboard').hidden)draw();});refresh();setInterval(refresh,5000);
 

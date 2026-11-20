@@ -31,7 +31,19 @@ Render free storage remains temporary: if readings are lost on restart/deploymen
 
 ## Validation
 
-Run `npm test`. Tests cover advance warning on a rising simulated series before the limit is crossed, three-upload persistence, refreshes not advancing warnings, purged chronological evaluation, baseline selection for flat conditions, strict threshold equality, current exceedances, missing sensors, outages and device isolation. These are functional tests, not measured real-world forecast accuracy.
+Run `npm test`. Tests cover advance warning on a rising simulated series before the limit is crossed, three-upload persistence, refreshes not advancing warnings, purged chronological evaluation, baseline selection for flat conditions, inclusive threshold equality, current exceedances, missing sensors, outages and device isolation. Prospective validation tests cover target timing, device matching, duplicate prevention, null outcomes, expiry, baseline error and authenticated export. These are functional tests, not measured real-world forecast accuracy.
+
+### Prospective validation view
+
+Every authenticated sensor upload first matches any pending forecasts with its real observed values, then saves newly available forecasts. Forecasts are stored before future outcomes are known, not reconstructed from later data. Dashboard refreshes do not manufacture new forecasts. Each record contains the sensor, device, issue/target time, model method/version, prediction, unchanged-value baseline, error band, threshold and eventual outcome.
+
+The first valid same-device sensor reading at/after the five-minute target is used, allowing at most 30 seconds of delay. A missing reading can be followed by a valid reading within that tolerance. Late/outage outcomes expire and do not contribute an error score. A record is matched at most once. Methods are reported separately so fallback baseline results are not presented as machine-learning improvements.
+
+The Validation view reports matched, pending and expired counts, recent issue-time predictions versus eventual outcomes, and per-sensor/per-method mean absolute errors against the paired no-change baseline. Improvement is unavailable when baseline error is zero. Summaries use the latest 3,000 matched records; up to 30,000 forecast records are retained in SQLite. Positive/negative improvement describes only this observed sample. Overlapping forecasts and a single venue are not independent experiments or evidence of general safety reliability.
+
+Use Export validation JSON to download all retained forecast records for the current device, including pending/expired records and model versions. This export is dashboard-authenticated and contains no device key or dashboard password. It is evidence for later analysis, not a full database backup or automatic restoration mechanism. It contains sensor observations, so share it only as appropriate for the project.
+
+The current Render free database remains temporary. Both training history and validation records may be lost on restart/deployment. No paid persistent storage was provisioned. After publishing this update, avoid redeploying while collecting evidence. If history resets, allow around 30 minutes for model readiness and another five minutes for the first prospective outcomes. Keep the hotspot and USB bridge running throughout the collection session. LED behaviour is unchanged until forecast evidence is reviewed.
 
 Method references: [ridge regression](https://scikit-learn.org/stable/modules/generated/sklearn.linear_model.Ridge.html) and [time-ordered validation with a gap](https://scikit-learn.org/stable/modules/generated/sklearn.model_selection.TimeSeriesSplit.html). These describe the methods; this project does not depend on scikit-learn.
 
@@ -40,3 +52,4 @@ Method references: [ridge regression](https://scikit-learn.org/stable/modules/ge
 Each sensor shows separate Actual and Forecast (+5 min) cards side by side. For fresh data, both cards turn red when actual >= threshold, even while the forecast is learning. Otherwise, when a forecast is available and forecast <= 0.5 * actual, both cards are amber. Other available values are green. Missing/stale actual data makes both cards neutral; a missing/learning forecast stays neutral when the actual is below threshold.
 
 These requested display colours are independent of learned predictive-warning labels. In particular, the amber rule means a forecast at most half the actual, not a forecast within 50% of the threshold, nor a 50% probability. Existing predictive warnings and forecast-watch labels remain available even when the paired card colour follows another display rule.
+
