@@ -1,0 +1,36 @@
+# Predictive monitoring
+
+The dashboard now separates live exceedances from five-minute forecasts. Fictional limits are strictly above 25 C, 48% humidity and 156 MQ-135 raw units. They are not validated health, air-quality or venue safety limits.
+
+## Learned model
+
+Each sensor gets a supervised ridge regression predicting its change five minutes into the future. Input features: current value, five-minute slope, one-minute change, recent standard deviation, motion fraction and fraction of known motion samples. Motion is movement, not a headcount. The implementation is dependency-free JavaScript; no external AI service or data transfer is used.
+
+Training uses only readings already received from the latest device (up to 1,500 readings and six hours). Synthetic sequences are used only in tests and a separate local preview. Valid feature windows need at least 16 samples over 4.5-5 minutes, without missing sensor values or upload gaps over 45 seconds. Labels are actual measurements at five minutes, with at most 20 seconds matching tolerance. Uploads under ten seconds apart are downsampled. At the normal 15-second upload interval, expect around 30 continuous minutes before evaluation is available; interruptions or missing sensors can delay this.
+
+The most recent 12-40 labelled examples form a chronological holdout. Training labels must end before the holdout feature timestamps, so overlapping five-minute targets cannot leak into evaluation. Ridge regression is selected only if its holdout mean absolute error improves on an unchanged-value baseline by at least 5%. After selection, it is refitted using all available labelled examples. The baseline is used when the learned model does not improve recent error; that outcome is shown explicitly.
+
+The error band uses the 90th percentile absolute holdout error, with minimum half-widths of 0.15 C, 0.5% humidity and 3 raw ADC units. It is an empirical error range, not a calibrated 90% confidence interval. Validation outcomes are temporally correlated, and recent validation error does not establish reliability in other venues or conditions. No prediction of the exact crossing time is made: the forecast is for the five-minute endpoint.
+
+## Alert states
+
+| State | Meaning |
+| --- | --- |
+| Above limit now | Latest valid measurement is strictly above the selected fictional limit. |
+| Forecast watch | Five-minute estimate is above the limit, but uncertainty or persistence checks have not cleared. |
+| Predictive warning | Current measurement is at/below the limit, a selected learned model's entire error band is above it, and this has persisted across three distinct consecutive uploads. |
+| No crossing predicted | Available five-minute forecasts do not exceed the limits; this is not a safety guarantee. |
+| Learning | Not enough continuous labelled history for model evaluation. |
+| Sensor unavailable/offline | Null sensor value or uploads over 45 seconds old; predictive warnings are paused. |
+
+Counters advance on new upload timestamps, never on dashboard refresh. A gap over 45 seconds, missing sensor or cleared prediction resets the counter. Restarting the process resets persistence counters, but training can rebuild from stored readings. Overall status prioritises offline/current exceedances; every metric still displays its own forecast and alert state. The dashboard follows the most recently uploading device; this is currently a single-device prototype.
+
+The existing firmware upload format is unchanged. Predictions do not yet control LEDs. No sensor reflash is needed for this dashboard update.
+
+Render free storage remains temporary: if readings are lost on restart/deployment, the model must collect history again. Alerts are visual dashboard states; no email/SMS notification service is configured.
+
+## Validation
+
+Run `npm test`. Tests cover advance warning on a rising simulated series before the limit is crossed, three-upload persistence, refreshes not advancing warnings, purged chronological evaluation, baseline selection for flat conditions, strict threshold equality, current exceedances, missing sensors, outages and device isolation. These are functional tests, not measured real-world forecast accuracy.
+
+Method references: [ridge regression](https://scikit-learn.org/stable/modules/generated/sklearn.linear_model.Ridge.html) and [time-ordered validation with a gap](https://scikit-learn.org/stable/modules/generated/sklearn.model_selection.TimeSeriesSplit.html). These describe the methods; this project does not depend on scikit-learn.

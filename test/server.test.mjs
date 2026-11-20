@@ -19,6 +19,9 @@ test('authenticated ingestion, validation, private history and session login',as
     const cookie=login.headers.get('set-cookie').split(';')[0];
     const history=await (await fetch(base+'/api/readings',{headers:{Cookie:cookie}})).json();
     assert.equal(history.readings.length,2);assert.equal(history.readings[0].motion,true);assert.equal(history.readings[1].mqRaw,null);
+    assert.deepEqual(history.assessment.thresholds,{temperature:25,humidity:48,mqRaw:156});
+    assert.equal(history.assessment.horizonMinutes,5);
+    assert.equal(history.assessment.metrics.temperature.status,'missing');
     assert.equal((await fetch(base+'/api/readings',{headers:{Cookie:cookie+'tampered'}})).status,401);
     assert.equal((await fetch(base+'/')).status,200);
     assert.equal((await fetch(base+'/../server.mjs')).status,404);

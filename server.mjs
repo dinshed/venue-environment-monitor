@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { timingSafeEqual, randomBytes, createHmac } from 'node:crypto';
+import { ForecastEngine } from './forecast.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 export function validateReading(x) {
@@ -27,6 +28,13 @@ export function createApp({deviceKey, dashboardPassword, dbPath=':memory:', secu
   const sign = value => createHmac('sha256',signingKey).update(value).digest('hex');
   const insert = db.prepare('INSERT INTO readings(receivedAt,deviceId,temperature,humidity,mqRaw,motion) VALUES(?,?,?,?,?,?)');
   const recent = db.prepare('SELECT * FROM readings ORDER BY id DESC LIMIT ?');
+  const forDevice = db.prepare('SELECT * FROM readings WHERE deviceId=? ORDER BY id DESC LIMIT 1500');
+  const latestDevice = db.prepare('SELECT deviceId FROM readings ORDER BY id DESC LIMIT 1');
+  const forecastEngine = new ForecastEngine();
+  const assessment = () => {
+    const device=latestDevice.get()?.deviceId;
+    return forecastEngine.assess(device?forDevice.all(device).reverse():[]);
+  };
   let loginWindow = Date.now(), loginAttempts = 0;
   const body = async req => { let data=''; for await (const chunk of req) { data+=chunk; if(Buffer.byteLength(data)>4096) throw Error('Request too large'); } return JSON.parse(data); };
   const server = http.createServer(async (req,res) => {
@@ -59,12 +67,13 @@ export function createApp({deviceKey, dashboardPassword, dbPath=':memory:', secu
         const receivedAt=new Date().toISOString();
         insert.run(receivedAt,x.deviceId,x.temperature,x.humidity,x.mqRaw,x.motion===null?null:Number(x.motion));
         db.exec('DELETE FROM readings WHERE id <= (SELECT MAX(id)-100000 FROM readings)');
+        assessment(); // Persistence advances only with distinct sensor samples.
         return send(201,{ok:true,receivedAt});
       }
       if(req.method==='GET' && url.pathname==='/api/readings') {
         if(!loggedIn) return send(401,{error:'Please sign in'});
         const limit=Math.max(1,Math.min(1000,Number(url.searchParams.get('limit'))||300));
-        return send(200,{readings:recent.all(Math.floor(limit)).reverse().map(x=>({...x,motion:x.motion===null?null:Boolean(x.motion)}))});
+        return send(200,{readings:recent.all(Math.floor(limit)).reverse().map(x=>({...x,motion:x.motion===null?null:Boolean(x.motion)})),assessment:assessment()});
       }
       const files={'/':['index.html','text/html'],'/app.js':['app.js','text/javascript'],'/style.css':['style.css','text/css']};
       if(req.method==='GET' && files[url.pathname]) {

@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "secrets.h"
+#include "cert_bundle.h"
 
 #define DHT_PIN D2
 #define DHT_TYPE DHT22
@@ -27,9 +28,39 @@ unsigned long lastUpload = 0;
 BearSSL::CertStore certStore;
 bool certificatesReady = false;
 
+bool prepareCertificates() {
+  if (!LittleFS.begin()) return false;
+  File versionFile = LittleFS.open("/certs.version", "r");
+  String installedVersion = versionFile ? versionFile.readString() : String("");
+  versionFile.close();
+  if (installedVersion != CERT_BUNDLE_VERSION || !LittleFS.exists("/certs.ar")) {
+    File archive = LittleFS.open("/certs.ar", "w");
+    if (!archive) return false;
+    uint8_t chunk[512];
+    for (size_t offset = 0; offset < sizeof(CERT_BUNDLE); offset += sizeof(chunk)) {
+      size_t count = sizeof(CERT_BUNDLE) - offset;
+      if (count > sizeof(chunk)) count = sizeof(chunk);
+      memcpy_P(chunk, CERT_BUNDLE + offset, count);
+      if (archive.write(chunk, count) != count) { archive.close(); return false; }
+      yield();
+    }
+    archive.close();
+    versionFile = LittleFS.open("/certs.version", "w");
+    if (!versionFile) return false;
+    bool saved = versionFile.print(CERT_BUNDLE_VERSION) == strlen(CERT_BUNDLE_VERSION);
+    versionFile.close();
+    if (!saved) return false;
+  }
+  int count = certStore.initCertStore(LittleFS, "/certs.idx", "/certs.ar");
+  Serial.printf("HTTPS trust store: %d CA certificates\n", count);
+  return count > 0;
+}
+
 void uploadReading(float temperature, float humidity, bool dhtValid,
                    bool pirReady, bool motion, bool mqFresh, int mqValue) {
-  if (WiFi.status() != WL_CONNECTED || !certificatesReady || time(nullptr) < 1700000000) return;
+  if (WiFi.status() != WL_CONNECTED) return;
+  if (!certificatesReady) { Serial.println("Cloud paused: certificate store unavailable"); return; }
+  if (time(nullptr) < 1700000000) { Serial.println("Cloud paused: waiting for network time"); return; }
   BearSSL::WiFiClientSecure client;
   client.setCertStore(&certStore);
   HTTPClient http;
@@ -110,10 +141,8 @@ void setup() {
   WiFi.setAutoReconnect(true);
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
   configTime(0, 0, "pool.ntp.org", "time.nist.gov");
-  if (LittleFS.begin()) {
-    certificatesReady = certStore.initCertStore(LittleFS, "/certs.idx", "/certs.ar") > 0;
-  }
-  if (!certificatesReady) Serial.println("Cloud disabled: install LittleFS CA certificate bundle");
+  certificatesReady = prepareCertificates();
+  if (!certificatesReady) Serial.println("Cloud disabled: certificate store could not be prepared; check LittleFS allocation");
 
   Serial.println("READY: sensors, USB bridge and Wi-Fi");
 }

@@ -1,6 +1,6 @@
 # Venue environment monitor
 
-Activity-aware indoor monitoring with an Arduino Uno, ESP8266 NodeMCU, DHT22, PIR and MQ-135. This repository adds a private dashboard and authenticated sensor ingestion. Activity-specific environmental thresholds and remote LED control are not implemented yet.
+Activity-aware indoor monitoring with an Arduino Uno, ESP8266 NodeMCU, DHT22, PIR and MQ-135. This repository adds a private dashboard, authenticated sensor ingestion, and supervised five-minute forecasting with predictive dashboard alerts. Fictional limits: temperature >25 C, humidity >48%, MQ-135 raw >156. See [PREDICTIVE_MONITORING.md](PREDICTIVE_MONITORING.md) for training, evaluation, data requirements and alert rules. Remote LED control and activity-specific limit profiles are not implemented yet.
 
 ## Current hardware path
 
@@ -26,9 +26,9 @@ Push these files to the GitHub repository. Create a Render Web Service from that
 
 ## Firmware
 
-Install ESP8266 board support and the DHT sensor library in Arduino IDE. Open `firmware/VenueMonitor/VenueMonitor.ino`. Copy `firmware/secrets.example.h` to `firmware/VenueMonitor/secrets.h` and enter local Wi-Fi details, Render hostname (without https://) and DEVICE_API_KEY. secrets.h is ignored by Git. The firmware obtains time using NTP before sending HTTPS requests and verifies the server's certificate with the ESP8266 certificate store; it never disables TLS verification.
+Install ESP8266 board support and the DHT sensor library in Arduino IDE. Open `firmware/VenueMonitor/VenueMonitor.ino`. Copy `firmware/secrets.example.h` to `firmware/VenueMonitor/secrets.h` and enter local Wi-Fi details, Render hostname (without https://) and DEVICE_API_KEY. The local secrets.h on this computer has already been configured and is ignored by Git. The firmware obtains time using NTP before sending HTTPS requests and verifies the server's certificate with the ESP8266 certificate store; it never disables TLS verification.
 
-Before uploading, install the current ESP8266 CA certificate bundle on LittleFS using the ESP8266 core's `tools/certs-from-mozilla.py` and LittleFS upload tool. The bundle files `/certs.idx` and `/certs.ar` are required. Without them, the firmware reports the issue and does not upload. The original sensor/bridge sketch remains available on your computer; flash the new version only after configuring secrets and certificates.
+The generated `cert_bundle.h` embeds Node's bundled Mozilla CA certificates in flash. Rebuild it with `node scripts/build-cert-bundle.mjs` using a current supported Node installation when refreshing trusted roots. On boot, the firmware copies this bundle to LittleFS when its version changes, then builds the certificate index. No separate filesystem uploader is needed. Choose **NodeMCU 1.0 (ESP-12E Module)** and **4MB (FS:1MB OTA:~1019KB)** so LittleFS has enough room. If the certificate store or network clock is unavailable, upload is paused and the serial log explains why. The original sensor/bridge sketch remains available on your computer.
 
 The USB bridge remains in `hardware/bridge.py`. Run it locally with Python and pyserial (`pip install pyserial`). Update COM ports to match Device Manager. Do not run read_uno.py while the bridge owns the Uno serial port.
 
