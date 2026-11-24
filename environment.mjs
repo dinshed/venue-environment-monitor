@@ -9,9 +9,10 @@ export const ZONE = Object.freeze({
 });
 
 export const ENVIRONMENT_RULES = Object.freeze({
-  temperatureC: Object.freeze({ low: 18, high: 27, unit: '�C', label: 'Equipment-inlet temperature' }),
-  dewPointC: Object.freeze({ low: -9, high: 15, unit: '�C', label: 'Calculated dew point' }),
+  temperatureC: Object.freeze({ low: 18, high: 27, unit: '\u00B0C', label: 'Equipment-inlet temperature' }),
+  dewPointC: Object.freeze({ low: -9, high: 15, unit: '°C', label: 'Calculated dew point' }),
   relativeHumidityPct: Object.freeze({ high: 50, unit: '%', label: 'Relative humidity cap' }),
+  mq135Raw: Object.freeze({ high: Number(process.env.MQ135_RAW_HIGH_LIMIT) || 600, unit: 'ADC count', label: 'MQ-135 raw response' }),
 });
 
 const magnusA = 17.62;
@@ -58,15 +59,19 @@ export function assessEnvironment(reading, now = Date.now()) {
       low: 0,
     }, { lower: false, upper: true }),
     dewPointC: rangedMetric(dewPoint, ENVIRONMENT_RULES.dewPointC),
+    mq135Raw: rangedMetric(Number.isFinite(reading.mqRaw) ? reading.mqRaw : null, {
+      low: 0, high: ENVIRONMENT_RULES.mq135Raw.high, unit: ENVIRONMENT_RULES.mq135Raw.unit,
+    }, { lower: false, upper: true }),
   };
 
   if (stale) {
     for (const metric of Object.values(metrics)) metric.status = metric.value === null ? 'missing' : 'stale';
   }
+  const controlMetrics = [metrics.temperatureC, metrics.relativeHumidityPct, metrics.mq135Raw];
   const status = stale ? 'stale' :
-    Object.values(metrics).some(metric => ['below_range', 'above_range'].includes(metric.status)) ? 'current_alert' :
-      Object.values(metrics).every(metric => metric.status === 'missing') ? 'missing' :
-        Object.values(metrics).some(metric => metric.status === 'missing') ? 'incomplete' : 'normal';
+    controlMetrics.some(metric => ['below_range', 'above_range'].includes(metric.status)) ? 'current_alert' :
+      controlMetrics.every(metric => metric.status === 'missing') ? 'missing' :
+        controlMetrics.some(metric => metric.status === 'missing') ? 'incomplete' : 'normal';
 
   return {
     zone: ZONE,
@@ -76,7 +81,6 @@ export function assessEnvironment(reading, now = Date.now()) {
     ageSeconds: Number.isFinite(ageMs) ? Math.floor(ageMs / 1000) : null,
     metrics,
     rules: ENVIRONMENT_RULES,
-    note: 'Provisional project limits. Confirm the applicable ASHRAE guidance and sensor location before operational interpretation.',
+    note: 'Temperature, relative humidity and experimental MQ-135 raw response are actuator inputs. Dew point is informational only. The MQ-135 count limit is a provisional project trigger, not a calibrated concentration.',
   };
 }
-
