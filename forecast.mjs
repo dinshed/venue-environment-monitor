@@ -1,5 +1,6 @@
 // Experimental one-hour climate forecaster for the one-night coursework pilot.
 // Forecasts never create environmental alarms; the current-condition policy is separate.
+import { SENSOR_STALE_MS } from './environment.mjs';
 export const HORIZON_MS = 60 * 60_000;
 export const ISSUE_INTERVAL_MS = 60_000;
 const HISTORY_MS = 24 * 60 * 60_000;
@@ -241,7 +242,7 @@ export class ForecastEngine {
       .filter(row => row.deviceId === latest.deviceId && Number.isFinite(row.time) &&
         row.time <= now && row.time >= now - HISTORY_MS)
       .sort((a, b) => a.time - b.time);
-    const stale = !Number.isFinite(latestTime) || now - latestTime > 45_000;
+    const stale = !Number.isFinite(latestTime) || now - latestTime > SENSOR_STALE_MS;
     const slot = Math.floor(latestTime / ISSUE_INTERVAL_MS);
     const metrics = {};
     for (const key of Object.keys(RANGES)) {
@@ -277,3 +278,4 @@ export class ForecastEngine {
 }
 
 export {forecastMetric};
+
