@@ -39,7 +39,11 @@ export function createApp({deviceKey, dashboardPassword, dbPath=':memory:', secu
       reviewedAt TEXT
     );
     CREATE UNIQUE INDEX IF NOT EXISTS one_active_motion_event_per_device
-      ON motion_events(deviceId) WHERE status='active';`);
+      ON motion_events(deviceId) WHERE status='active';
+    CREATE TABLE IF NOT EXISTS thingspeak_imports(
+      entryId INTEGER PRIMARY KEY,
+      importedAt TEXT NOT NULL
+    );`);
   const signingKey = randomBytes(32);
   const sign = value => createHmac('sha256',signingKey).update(value).digest('hex');
   const insert = db.prepare('INSERT INTO readings(receivedAt,deviceId,temperature,humidity,mqRaw,motion) VALUES(?,?,?,?,?,?)');
@@ -57,12 +61,43 @@ export function createApp({deviceKey, dashboardPassword, dbPath=':memory:', secu
   const findMotionEvent = db.prepare('SELECT eventId FROM motion_events WHERE eventId=?');
   const reviewMotionEvent = db.prepare("UPDATE motion_events SET reviewState='reviewed',reviewedAt=? WHERE eventId=?");
   const expireStaleMotionEvents = db.prepare("UPDATE motion_events SET status='interrupted' WHERE status='active' AND lastSeenAt<?");
+  const markThingSpeakImported = db.prepare('INSERT OR IGNORE INTO thingspeak_imports(entryId,importedAt) VALUES(?,?)');
   const forecastEngine = new ForecastEngine();
   const validation = new OneHourValidationStore(db);
   const thingSpeakChannelId = process.env.THINGSPEAK_CHANNEL_ID || '';
   const thingSpeakReadKey = process.env.THINGSPEAK_READ_API_KEY || '';
   let thingSpeakCache = null;
   let thingSpeakCachedAt = 0;
+  const recordMotion = ({deviceId, receivedAt, motion}) => {
+    let activeEvent=activeMotionEvent.get(deviceId);
+    if(activeEvent && Date.parse(receivedAt)-Date.parse(activeEvent.lastSeenAt)>45_000) {
+      interruptMotionEvent.run(activeEvent.eventId);
+      activeEvent=null;
+    }
+    if(motion===true) {
+      if(activeEvent) updateMotionEvent.run(receivedAt,activeEvent.eventId);
+      else insertMotionEvent.run(deviceId,deviceId==='venue-01'?ZONE.zoneId:'unmapped',receivedAt,receivedAt);
+    } else if(activeEvent && motion===false) {
+      closeMotionEvent.run(receivedAt,receivedAt,activeEvent.eventId);
+    } else if(activeEvent && motion===null) {
+      interruptMotionEvent.run(activeEvent.eventId);
+    }
+  };
+  const ingestThingSpeakReadings = rows => {
+    for (const reading of rows) {
+      const entryId = Number(reading.id);
+      if (!Number.isSafeInteger(entryId)) continue;
+      const inserted = markThingSpeakImported.run(entryId, new Date().toISOString());
+      if (!inserted.changes) continue;
+      insert.run(reading.receivedAt, reading.deviceId, reading.temperature, reading.humidity,
+        reading.mqRaw, reading.motion === null ? null : Number(reading.motion));
+      recordMotion(reading);
+      validation.observe(reading);
+      const history = forDevice.all(reading.deviceId).reverse();
+      validation.record(forecastEngine.assess(history, Date.parse(reading.receivedAt)));
+    }
+    db.exec('DELETE FROM readings WHERE id <= (SELECT MAX(id)-100000 FROM readings)');
+  };
   const readThingSpeak = async () => {
     if (!/^\d{1,20}$/.test(thingSpeakChannelId) || !thingSpeakReadKey) {
       throw Error('ThingSpeak read proxy is not configured');
@@ -77,7 +112,7 @@ export function createApp({deviceKey, dashboardPassword, dbPath=':memory:', secu
     if (!response.ok) throw Error(`ThingSpeak returned HTTP ${response.status}`);
     const payload = await response.json();
     if (!Array.isArray(payload.feeds)) throw Error('ThingSpeak response did not contain feeds');
-    thingSpeakCache = payload.feeds.map(feed => {
+    const readings = payload.feeds.map(feed => {
       const number = value => value === null || value === undefined || value === '' ? null : Number(value);
       const bounded = (value, min, max) => Number.isFinite(value) && value >= min && value <= max ? value : null;
       const temperature = bounded(number(feed.field1), -40, 80);
@@ -97,6 +132,8 @@ export function createApp({deviceKey, dashboardPassword, dbPath=':memory:', secu
         motion: pir === 0 ? false : pir === 1 ? true : null,
       };
     }).filter(reading => reading.receivedAt).sort((a, b) => Date.parse(a.receivedAt) - Date.parse(b.receivedAt));
+    ingestThingSpeakReadings(readings);
+    thingSpeakCache = readings;
     thingSpeakCachedAt = Date.now();
     return {readings: thingSpeakCache, status: 'live'};
   };
@@ -135,19 +172,7 @@ export function createApp({deviceKey, dashboardPassword, dbPath=':memory:', secu
         const x=validateReading(await body(req));
         const receivedAt=new Date().toISOString();
         insert.run(receivedAt,x.deviceId,x.temperature,x.humidity,x.mqRaw,x.motion===null?null:Number(x.motion));
-        let activeEvent=activeMotionEvent.get(x.deviceId);
-        if(activeEvent && Date.parse(receivedAt)-Date.parse(activeEvent.lastSeenAt)>45_000) {
-          interruptMotionEvent.run(activeEvent.eventId);
-          activeEvent=null;
-        }
-        if(x.motion===true) {
-          if(activeEvent) updateMotionEvent.run(receivedAt,activeEvent.eventId);
-          else insertMotionEvent.run(x.deviceId,x.deviceId==='venue-01'?ZONE.zoneId:'unmapped',receivedAt,receivedAt);
-        } else if(activeEvent && x.motion===false) {
-          closeMotionEvent.run(receivedAt,receivedAt,activeEvent.eventId);
-        } else if(activeEvent && x.motion===null) {
-          interruptMotionEvent.run(activeEvent.eventId);
-        }
+        recordMotion({...x,receivedAt});
         db.exec('DELETE FROM readings WHERE id <= (SELECT MAX(id)-100000 FROM readings)');
         validation.observe({...x,receivedAt});
         validation.record(assessment()); // Log before any future measurement exists.
