@@ -170,7 +170,7 @@ function renderEnvironmentalAlerts(alerts=[]){
 }
 function renderActuator(command){
   const state=command?.state||'unknown';
-  const labels={green:'Green - stable',amber:'Amber - warning',amber_blink:'Blinking amber - review required',red:'Red - environmental limit crossed'};
+  const labels={green:'Green - stable',amber:'Warning',amber_blink:'Blinking amber - review required',red:'Red - environmental limit crossed'};
   const reasons={
     within_environmental_profile:'Temperature, humidity and MQ-135 response are within their configured limits. Motion review does not affect this light.',
     approaching_environmental_limit:'A temperature, humidity or MQ-135 reading is approaching its configured limit.',
@@ -181,9 +181,17 @@ function renderActuator(command){
   };
   $('actuatorCard').dataset.state=state;
   $('actuatorLabel').textContent=labels[state]||'Command unavailable';
+  $('actuatorCard').setAttribute('aria-label',labels[state]||'Command unavailable');
+  const warnings=command?.warnings||[];
+  const warningText=warnings.map(w=>{
+    const digits=w.unit==='ADC count'?0:1;
+    const value=Number.isFinite(w.value)?Number(w.value).toFixed(digits):'unavailable';
+    const limit=Number.isFinite(w.threshold)?Number(w.threshold).toFixed(digits):'configured';
+    const source=w.source==='prediction'?'One-hour prediction':'Current reading';
+    return `${source}: ${w.parameter} at ${value} ${w.unit}, approaching the ${w.direction} limit of ${limit} ${w.unit}. Recommended action: ${w.recommendation}`;
+  }).join(' ');
   const specific=command?.alerts?.map(alert=>`${alert.parameter}: ${Number(alert.value).toFixed(alert.unit==='ADC count'?0:1)} ${alert.unit} ${alert.direction} the ${Number(alert.threshold).toFixed(alert.unit==='ADC count'?0:1)} ${alert.unit} limit. ${alert.recommendation}`).join(' ');
-  $('actuatorReason').textContent=specific||reasons[command?.reason]||'The LED will blink amber when a valid command is unavailable.';
-  $('actuatorCommandState').textContent=state==='unknown'?'Unavailable':state.replace('_',' ');
+  $('actuatorReason').textContent=warningText||specific||reasons[command?.reason]||'The LED will blink amber when a valid command is unavailable.';
 }
 async function refresh(){
   if(busy)return;busy=true;
