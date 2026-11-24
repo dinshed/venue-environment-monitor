@@ -46,7 +46,7 @@ export class OneHourValidationStore {
       const forecast = metric?.forecast;
       if (forecast?.state !== 'ready' || !Number.isFinite(forecast.estimate) || !Number.isFinite(forecast.baselineEstimate)) continue;
       this.insert.run(assessment.deviceId, sensor, assessment.issuedAt, assessment.forecastFor,
-        forecast.model || 'persistence_baseline', 'one-night-trend-v1', forecast.estimate, forecast.baselineEstimate);
+        forecast.model || 'persistence_baseline', 'live-trend-v2', forecast.estimate, forecast.baselineEstimate);
     }
     this.db.exec(`DELETE FROM one_hour_forecast_validation
       WHERE id <= (SELECT MAX(id)-30000 FROM one_hour_forecast_validation)`);

@@ -1,9 +1,13 @@
 // Experimental one-hour climate forecaster for the one-night coursework pilot.
 // Forecasts never create environmental alarms; the current-condition policy is separate.
 export const HORIZON_MS = 60 * 60_000;
-export const ISSUE_INTERVAL_MS = 15 * 60_000;
+export const ISSUE_INTERVAL_MS = 60_000;
 const HISTORY_MS = 24 * 60 * 60_000;
 const MIN_WINDOW_MS = 55 * 60_000;
+const LIVE_WINDOW_MS = 15 * 60_000;
+const LIVE_MIN_POINTS = 3;
+const LIVE_MIN_SPAN_MS = 2 * 60_000;
+const LIVE_MAX_GAP_MS = 90_000;
 const MIN_TRAINING = 8;
 const MIN_HOLDOUT = 8;
 const RANGES = {temperature: [-40, 80], humidity: [0, 100]};
@@ -60,6 +64,38 @@ function featuresAt(aggregates, time) {
   return {
     current: current.value,
     x: [current.value, current.value - lag15.value, current.value - lag60.value, slope, deviation],
+  };
+}
+
+function liveTrendAt(aggregates, time) {
+  const window = aggregates.filter(row => row.time <= time && row.time >= time - LIVE_WINDOW_MS &&
+    Number.isFinite(row.value));
+  if (window.length < LIVE_MIN_POINTS) return null;
+  let start = window.length - 1;
+  while (start > 0 && window[start].time - window[start - 1].time <= LIVE_MAX_GAP_MS) start--;
+  const recent = window.slice(start);
+  if (recent.length < LIVE_MIN_POINTS || recent.at(-1).time - recent[0].time < LIVE_MIN_SPAN_MS) return null;
+  const times = recent.map(row => (row.time - recent.at(-1).time) / 60_000);
+  const values = recent.map(row => row.value);
+  const timeMean = mean(times);
+  const valueMean = mean(values);
+  const denominator = times.reduce((sum, value) => sum + (value - timeMean) ** 2, 0);
+  if (!denominator) return null;
+  const slopePerMinute = times.reduce((sum, value, index) =>
+    sum + (value - timeMean) * (values[index] - valueMean), 0) / denominator;
+  return {current: values.at(-1), slopePerMinute};
+}
+
+function liveTrendResult(current, trend, key, details = {}) {
+  if (!trend) return null;
+  return {
+    state: 'ready', validationState: 'experimental', model: 'live_linear_trend',
+    estimate: clamp(trend.current + trend.slopePerMinute * 60, key),
+    baselineEstimate: current,
+    trainingCount: 0,
+    holdoutCount: details.holdoutCount || 0,
+    reason: 'Live 15-minute sensor trend projected 60 minutes ahead; compare against the persistence baseline as new readings arrive.',
+    ...details,
   };
 }
 
@@ -121,12 +157,13 @@ function fit(examples) {
 function forecastMetric(rows, key, issueAt) {
   const currentAggregates = minuteAggregates(rows, key, issueAt);
   const currentFeatures = featuresAt(currentAggregates, issueAt);
+  const liveTrend = liveTrendAt(currentAggregates, issueAt);
   const currentRaw = [...rows].reverse().find(row => Number.isFinite(row[key]));
   if (!currentRaw) return {state: 'missing', validationState: 'insufficient_data', estimate: null, baselineEstimate: null};
   const persistence = currentRaw[key];
-  if (!currentFeatures) return {
+  if (!currentFeatures) return liveTrendResult(persistence, liveTrend, key) || {
     state: 'ready', validationState: 'learning', model: 'persistence_baseline',
-    estimate: persistence, baselineEstimate: persistence, reason: 'Collecting a continuous 60-minute feature window.',
+    estimate: persistence, baselineEstimate: persistence, reason: 'Collecting enough continuous recent samples for a live trend; using persistence meanwhile.',
     trainingCount: 0, holdoutCount: 0,
   };
 
@@ -151,7 +188,9 @@ function forecastMetric(rows, key, issueAt) {
     holdoutCount: holdout.length, holdoutMinimum: MIN_HOLDOUT,
   };
   if (train.length < MIN_TRAINING || holdout.length < MIN_HOLDOUT) {
-    return {...base, reason: 'Not enough one-night examples for a chronological holdout; showing persistence baseline.'};
+    return liveTrendResult(persistence, liveTrend, key, {trainingCount: train.length, holdoutCount: holdout.length,
+      reason: 'Live trend estimate shown while the chronological holdout is still learning.'}) ||
+      {...base, reason: 'Not enough one-night examples for a chronological holdout; showing persistence baseline.'};
   }
 
   const candidate = fit(train);
@@ -160,17 +199,23 @@ function forecastMetric(rows, key, issueAt) {
   const candidateMae = mean(candidateErrors), baselineMae = mean(baselineErrors);
   const candidateRmse = rmse(candidateErrors), baselineRmse = rmse(baselineErrors);
   const improved = candidateMae < baselineMae && candidateRmse <= baselineRmse;
+  if (!improved) {
+    return liveTrendResult(persistence, liveTrend, key, {trainingCount: train.length, holdoutCount: holdout.length,
+      holdoutMinimum: MIN_HOLDOUT, candidateMae, baselineMae, candidateRmse, baselineRmse,
+      reason: 'Live trend estimate shown; the trained candidate has not beaten persistence on the holdout.'}) ||
+      {...base, candidateMae, baselineMae, candidateRmse, baselineRmse,
+        reason: 'Trend model did not beat persistence on this one-night holdout; showing the persistence baseline.'};
+  }
   const model = improved ? fit(examples) : null;
-  const estimate = improved ? clamp(currentFeatures.current + model(currentFeatures.x), key) : persistence;
-  const selectedErrors = improved ? candidateErrors : baselineErrors;
-  const bias = mean((improved ? holdout.map((example, index) =>
-    clamp(example.current + candidate(example.x), key) - (example.current + example.y)) :
-    holdout.map(example => -example.y)));
+  const estimate = clamp(currentFeatures.current + model(currentFeatures.x), key);
+  const selectedErrors = candidateErrors;
+  const bias = mean(holdout.map((example, index) =>
+    clamp(example.current + candidate(example.x), key) - (example.current + example.y)));
   const sorted = selectedErrors.slice().sort((a, b) => a - b);
   const p90 = sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.9) - 1)];
   return {
     state: 'ready', validationState: 'experimental',
-    model: improved ? 'ridge_trend' : 'persistence_baseline',
+    model: 'ridge_trend',
     estimate, baselineEstimate: persistence,
     lower: clamp(estimate - p90, key), upper: clamp(estimate + p90, key),
     mae: improved ? candidateMae : baselineMae,
@@ -180,8 +225,7 @@ function forecastMetric(rows, key, issueAt) {
     trainingCount: train.length, holdoutCount: holdout.length,
     holdoutStart: new Date(holdout[0].at).toISOString(),
     holdoutEnd: new Date(holdout.at(-1).targetAt).toISOString(),
-    reason: improved ? 'Trend model beat persistence on this chronological one-night holdout; result remains experimental.' :
-      'Trend model did not beat persistence on this one-night holdout; showing the persistence baseline.',
+    reason: 'Trend model beat persistence on this chronological one-night holdout; result remains experimental.',
   };
 }
 
@@ -190,7 +234,8 @@ export class ForecastEngine {
 
   assess(input, now = Date.now()) {
     const latest = input.at(-1);
-    if (!latest) return {status: 'no_data', metrics: {}, horizonMinutes: 60, issueIntervalMinutes: 15};
+    if (!latest) return {status: 'no_data', metrics: {}, horizonMinutes: 60,
+      issueIntervalMinutes: ISSUE_INTERVAL_MS / 60_000};
     const latestTime = Date.parse(latest.receivedAt);
     const rows = input.map(row => ({...row, time: Date.parse(row.receivedAt)}))
       .filter(row => row.deviceId === latest.deviceId && Number.isFinite(row.time) &&
@@ -223,7 +268,7 @@ export class ForecastEngine {
       asOf: latest.receivedAt,
       issuedAt: stale ? null : activeForecast?.issuedAt || null,
       horizonMinutes: 60,
-      issueIntervalMinutes: 15,
+      issueIntervalMinutes: ISSUE_INTERVAL_MS / 60_000,
       forecastFor: stale ? null : activeForecast?.forecastFor || null,
       metrics,
       note: 'One-night project pilot only. Experimental estimates are not operational warnings or safety predictions.',

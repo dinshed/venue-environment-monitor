@@ -4,7 +4,7 @@ Single-zone prototype using the existing Arduino Uno, ESP8266 NodeMCU, DHT22, PI
 
 The dashboard now applies a **provisional project profile**: 18-27 C, dew point -9 to +15 C, and a 50% relative-humidity cap. Confirm the applicable ASHRAE A1-A4 guidance and the DHT22 location before using the profile operationally. The MQ-135 has no actionable threshold and does not provide a calibrated concentration, gas identity, or AQI. Motion indicates movement only; it does not confirm unauthorized access or identify a person.
 
-The one-hour temperature and humidity forecast is an experimental one-night pilot. It issues forecasts every 15 minutes for a target 60 minutes later, compares a trend model with persistence, and records later outcomes. A single night cannot establish dependable operational performance; forecasts do not trigger alerts. See [ONE_HOUR_FORECAST_PLAN.md](ONE_HOUR_FORECAST_PLAN.md) for the collection and evaluation limits. Remote LED control is not implemented yet.
+The one-hour temperature and humidity forecast is an experimental live pilot. It refreshes forecasts every minute for a target 60 minutes later, using a recent 15-minute linear trend when enough fresh samples exist and the persistence baseline otherwise. It records later outcomes and compares the trend estimate against persistence. A single night cannot establish dependable operational performance; forecasts do not trigger alerts. See [ONE_HOUR_FORECAST_PLAN.md](ONE_HOUR_FORECAST_PLAN.md) for the collection and evaluation limits. Remote LED control is not implemented yet.
 
 ## Current hardware path
 

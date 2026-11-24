@@ -62,12 +62,12 @@ function renderEnvironment(environment){
     unmapped:'This device has no datacentre zone mapping.'
   };
   $('environmentSummary').textContent=summary[status]||'Environmental status is unavailable.';
-  $('forecastTime').textContent='One-hour temperature and RH forecast: not implemented yet. The legacy five-minute model is excluded from NOC decisions.';
+  $('forecastTime').textContent='One-hour forecasts refresh every minute from the latest ThingSpeak readings.';
   const metrics=environment?.metrics||{};
   const defs=[
-    {key:'temperatureC',title:'Temperature',rule:'18–27 °C',digits:1},
+    {key:'temperatureC',title:'Temperature',rule:'18-27 C',digits:1},
     {key:'relativeHumidityPct',title:'Relative humidity',rule:'Upper cap 50%',digits:1},
-    {key:'dewPointC',title:'Calculated dew point',rule:'−9 to +15 °C',digits:1}
+    {key:'dewPointC',title:'Calculated dew point',rule:'-9 to +15 C',digits:1}
   ];
   $('environmentCards').replaceChildren(...defs.map(def=>{
     const metric=metrics[def.key]||{value:null,status:'missing'};
@@ -89,8 +89,8 @@ function renderForecasts(assessment){
   const issuedAt=assessment?.issuedAt,forecastFor=assessment?.forecastFor;
   $('forecastTime').textContent=forecastFor?`Issued ${new Date(issuedAt).toLocaleString()} / target ${new Date(forecastFor).toLocaleString()} / exact horizon: 60 minutes`:'One-hour forecast is waiting for fresh sensor data.';
   const eligible=keys.map(key=>metrics[key]?.forecast).filter(Boolean);
-  const states=eligible.map(f=>f.validationState||'learning');
-  const stateText=states.includes('experimental')?'Experimental one-night holdout; not an operational warning.':states.includes('learning')?'Collecting a 60-minute history and one-night holdout.':'Forecast is unavailable.';
+  const models=eligible.map(f=>f.model);
+  const stateText=models.includes('ridge_trend')?'Trend model passed a chronological holdout; results remain experimental.':models.includes('live_linear_trend')?'Live trend forecast refreshed every minute from recent samples; experimental, not an operational warning.':models.includes('persistence_baseline')?'Using the persistence baseline until enough recent data supports a trend forecast.':'Forecast is unavailable.';
   $('forecastValidationText').textContent=stateText;
   $('forecastCards').replaceChildren(...keys.map(key=>{
     const metric=metrics[key]||{};const forecast=metric.forecast||{};
@@ -99,7 +99,7 @@ function renderForecasts(assessment){
     const card=document.createElement('article');card.className='reading-card';card.dataset.tone='neutral';
     const label=document.createElement('p');label.className='reading-label';label.textContent='EXPERIMENTAL ESTIMATE';
     const value=document.createElement('h4');value.className='reading-value';value.textContent=format(forecast.estimate,key);
-    const method=document.createElement('p');method.className='card-status';method.textContent=forecast.model==='ridge_trend'?'Trend model':forecast.model==='persistence_baseline'?'Persistence baseline':'Waiting for history';
+    const method=document.createElement('p');method.className='card-status';method.textContent=forecast.model==='ridge_trend'?'Validated trend model':forecast.model==='live_linear_trend'?'Live 15-minute trend':forecast.model==='persistence_baseline'?'Persistence baseline':'Waiting for history';
     const baseline=document.createElement('p');baseline.className='card-detail';baseline.textContent=Number.isFinite(forecast.baselineEstimate)?`Persistence comparison: ${format(forecast.baselineEstimate,key)}`:forecast.reason||'Waiting for data.';
     card.append(label,value,method,baseline);
     if(Number.isFinite(forecast.mae)){
@@ -119,7 +119,7 @@ function renderValidation(report){
   const row=values=>{const tr=document.createElement('tr');for(const value of values){const td=document.createElement('td');td.textContent=value;tr.append(td);}return tr;};
   const empty=(message,colspan=8)=>{const tr=row([message]);tr.firstChild.colSpan=colspan;return tr;};
   $('validationRows').replaceChildren(...(v.groups.length?v.groups.map(g=>row([
-    labels[g.sensor]||g.sensor,g.model==='ridge_trend'?'Trend regression':'Persistence baseline',g.count,
+    labels[g.sensor]||g.sensor,g.model==='ridge_trend'?'Trend regression':g.model==='live_linear_trend'?'Live linear trend':'Persistence baseline',g.count,
     precise(g.mae,g.sensor),precise(g.rmse,g.sensor),precise(g.bias,g.sensor),precise(g.baselineMae,g.sensor),g.improvementPercent===null?'N/A (zero baseline error)':g.improvementPercent.toFixed(1)+'%'
   ])):[empty('Waiting for matched one-hour outcomes.')]));
   $('validationRecent').replaceChildren(...(v.recent.length?v.recent.map(r=>row([
@@ -173,4 +173,3 @@ $('logout').onclick=async()=>{await fetch('/api/logout',{method:'POST'});reading
 $('export').onclick=()=>{const fields=['receivedAt','zoneId','deviceId','temperature','humidity','mqRaw','motion'];const csv=[fields.join(','),...readings.map(r=>fields.map(f=>r[f]??'').join(','))].join('\r\n');const url=URL.createObjectURL(new Blob([csv],{type:'text/csv'})),a=document.createElement('a');a.href=url;a.download='datacentre-readings.csv';a.click();URL.revokeObjectURL(url);};
 $('validationExport').onclick=()=>{const a=document.createElement('a');a.href='/api/validation/export';a.download='datacentre-one-hour-validation.json';a.click();};
 window.addEventListener('resize',()=>{if(!$('dashboard').hidden)draw();});refresh();setInterval(refresh,5000);
-
