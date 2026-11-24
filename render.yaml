@@ -13,10 +13,11 @@ services:
         value: production
       - key: THINGSPEAK_CHANNEL_ID
         value: "3594306"
+      - key: MQ135_RAW_HIGH_LIMIT
+        value: "600"
       - key: THINGSPEAK_READ_API_KEY
         sync: false
       - key: ACTUATOR_API_KEY
         sync: false
       - key: DEVICE_API_KEY
         generateValue: true
-
