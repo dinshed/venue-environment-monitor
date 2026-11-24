@@ -1,129 +1,234 @@
-// Small supervised ridge-regression forecaster. Only observed device data trains it.
-export const LIMITS = { temperature: 25, humidity: 48, mqRaw: 156 };
-export const HORIZON_MS = 5 * 60_000;
-const WINDOW_MS = 5 * 60_000;
-const RANGES = {temperature:[-40,80],humidity:[0,100],mqRaw:[0,1023]};
-const ERROR_FLOORS = {temperature:0.15,humidity:0.5,mqRaw:3};
-const mean = a => a.reduce((s,x)=>s+x,0)/a.length;
-const clamp = (x,key) => Math.min(RANGES[key][1],Math.max(RANGES[key][0],x));
+// Experimental one-hour climate forecaster for the one-night coursework pilot.
+// Forecasts never create environmental alarms; the current-condition policy is separate.
+export const HORIZON_MS = 60 * 60_000;
+export const ISSUE_INTERVAL_MS = 15 * 60_000;
+const HISTORY_MS = 24 * 60 * 60_000;
+const MIN_WINDOW_MS = 55 * 60_000;
+const MIN_TRAINING = 8;
+const MIN_HOLDOUT = 8;
+const RANGES = {temperature: [-40, 80], humidity: [0, 100]};
 
-function features(rows,i,key) {
-  const end=rows[i].time;
-  let start=i;
-  while(start>0 && rows[start-1].time>=end-WINDOW_MS)start--;
-  const window=rows.slice(start,i+1);
-  if(window.length<16 || end-window[0].time<270_000 || window.some((r,j)=>
-    !Number.isFinite(r[key]) || (j>0 && r.time-window[j-1].time>45_000)))return null;
-  const values=window.map(r=>r[key]),avg=mean(values),times=window.map(r=>(r.time-end)/60_000),mt=mean(times);
-  const variance=times.reduce((s,t)=>s+(t-mt)**2,0);
-  const slope=times.reduce((s,t,j)=>s+(t-mt)*(values[j]-avg),0)/variance;
-  const minute=window.find(r=>r.time>=end-60_000);
-  const motion=window.filter(r=>r.motion!==null && r.motion!==undefined);
-  return [rows[i][key],slope,rows[i][key]-minute[key],Math.sqrt(mean(values.map(v=>(v-avg)**2))),
-    motion.length?mean(motion.map(r=>Number(r.motion))):0,motion.length/window.length];
+const mean = values => values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
+const clamp = (value, key) => Math.min(RANGES[key][1], Math.max(RANGES[key][0], value));
+const rmse = errors => Math.sqrt(mean(errors.map(error => error ** 2)));
+
+function minuteAggregates(rows, key, cutoff = Infinity) {
+  const bins = new Map();
+  for (const row of rows) {
+    if (row.time > cutoff) continue;
+    const value = row[key];
+    if (!Number.isFinite(row.time) || (value !== null && !Number.isFinite(value))) continue;
+    const minute = Math.floor(row.time / 60_000) * 60_000;
+    const bin = bins.get(minute) || [];
+    if (Number.isFinite(value)) bin.push(value);
+    bins.set(minute, bin);
+  }
+  if (!bins.size) return [];
+  const times = [...bins.keys()].sort((a, b) => a - b);
+  const aggregates = [];
+  for (let time = times[0]; time <= times.at(-1); time += 60_000) {
+    const values = bins.get(time) || [];
+    aggregates.push({time, value: mean(values), count: values.length});
+  }
+  return aggregates;
+}
+
+function valueNear(aggregates, targetTime, toleranceMs = 90_000) {
+  let best = null;
+  for (const row of aggregates) {
+    if (row.time > targetTime) break;
+    if (row.value !== null && targetTime - row.time <= toleranceMs) best = row;
+  }
+  return best;
+}
+
+function featuresAt(aggregates, time) {
+  const window = aggregates.filter(row => row.time <= time && row.time >= time - 60 * 60_000);
+  const valid = window.filter(row => Number.isFinite(row.value));
+  const current = valueNear(aggregates, time, 90_000);
+  const lag15 = valueNear(aggregates, time - 15 * 60_000, 90_000);
+  const lag60 = valueNear(aggregates, time - 60 * 60_000, 90_000);
+  if (!current || !lag15 || !lag60 || time - (valid[0]?.time ?? 0) < MIN_WINDOW_MS) return null;
+  if (valid.some((row, index) => index > 0 && row.time - valid[index - 1].time > 90_000)) return null;
+  const average = mean(valid.map(row => row.value));
+  const times = valid.map(row => (row.time - time) / 60_000);
+  const timeMean = mean(times);
+  const denominator = times.reduce((sum, value) => sum + (value - timeMean) ** 2, 0);
+  const slope = denominator ? times.reduce((sum, value, index) =>
+    sum + (value - timeMean) * (valid[index].value - average), 0) / denominator : 0;
+  const deviation = Math.sqrt(mean(valid.map(row => (row.value - average) ** 2)) || 0);
+  return {
+    current: current.value,
+    x: [current.value, current.value - lag15.value, current.value - lag60.value, slope, deviation],
+  };
+}
+
+function issueRows(rows) {
+  const issues = [];
+  let previousSlot = null;
+  for (const row of rows) {
+    const slot = Math.floor(row.time / ISSUE_INTERVAL_MS);
+    if (slot !== previousSlot) issues.push(row);
+    previousSlot = slot;
+  }
+  return issues;
+}
+
+function matchedTarget(rows, index, key, targetTime) {
+  for (let i = index + 1; i < rows.length; i++) {
+    const row = rows[i];
+    if (row.time < targetTime) continue;
+    if (row.time - targetTime > 30_000 || !Number.isFinite(row[key])) return null;
+    for (let j = index + 1; j <= i; j++) {
+      if (rows[j].time - rows[j - 1].time > 45_000 || !Number.isFinite(rows[j][key])) return null;
+    }
+    return row;
+  }
+  return null;
 }
 
 function fit(examples) {
-  const dimensions=examples[0].x.length;
-  const means=Array.from({length:dimensions},(_,j)=>mean(examples.map(e=>e.x[j])));
-  const scales=means.map((m,j)=>Math.sqrt(mean(examples.map(e=>(e.x[j]-m)**2)))||1);
-  const transform=x=>[1,...x.map((v,j)=>(v-means[j])/scales[j])];
-  const size=dimensions+1;
-  const a=Array.from({length:size},()=>Array(size+1).fill(0));
-  for(const e of examples){const x=transform(e.x);for(let j=0;j<size;j++){
-    a[j][size]+=x[j]*e.y;for(let k=0;k<size;k++)a[j][k]+=x[j]*x[k];
-  }}
-  for(let j=1;j<size;j++)a[j][j]+=1; // L2 penalty; intercept is unpenalised.
-  for(let j=0;j<size;j++){
-    let pivot=j;for(let k=j+1;k<size;k++)if(Math.abs(a[k][j])>Math.abs(a[pivot][j]))pivot=k;
-    [a[j],a[pivot]]=[a[pivot],a[j]];
-    if(Math.abs(a[j][j])<1e-12)throw Error('Singular regression');
-    const divisor=a[j][j];for(let k=j;k<=size;k++)a[j][k]/=divisor;
-    for(let r=0;r<size;r++)if(r!==j){const factor=a[r][j];for(let k=j;k<=size;k++)a[r][k]-=factor*a[j][k];}
+  const dimension = examples[0].x.length;
+  const centers = Array.from({length: dimension}, (_, j) => mean(examples.map(row => row.x[j])));
+  const scales = centers.map((center, j) => Math.sqrt(mean(examples.map(row => (row.x[j] - center) ** 2)) || 1));
+  const transform = x => [1, ...x.map((value, j) => (value - centers[j]) / scales[j])];
+  const size = dimension + 1;
+  const matrix = Array.from({length: size}, () => Array(size + 1).fill(0));
+  for (const example of examples) {
+    const x = transform(example.x);
+    for (let j = 0; j < size; j++) {
+      matrix[j][size] += x[j] * example.y;
+      for (let k = 0; k < size; k++) matrix[j][k] += x[j] * x[k];
+    }
   }
-  const weights=a.map(row=>row[size]);
-  return x=>transform(x).reduce((sum,v,j)=>sum+v*weights[j],0);
+  for (let j = 1; j < size; j++) matrix[j][j] += 1;
+  for (let j = 0; j < size; j++) {
+    let pivot = j;
+    for (let k = j + 1; k < size; k++) if (Math.abs(matrix[k][j]) > Math.abs(matrix[pivot][j])) pivot = k;
+    [matrix[j], matrix[pivot]] = [matrix[pivot], matrix[j]];
+    if (Math.abs(matrix[j][j]) < 1e-12) throw Error('Singular regression');
+    const divisor = matrix[j][j];
+    for (let k = j; k <= size; k++) matrix[j][k] /= divisor;
+    for (let r = 0; r < size; r++) if (r !== j) {
+      const factor = matrix[r][j];
+      for (let k = j; k <= size; k++) matrix[r][k] -= factor * matrix[j][k];
+    }
+  }
+  const weights = matrix.map(row => row[size]);
+  return x => transform(x).reduce((sum, value, j) => sum + value * weights[j], 0);
 }
 
-export function forecastMetric(rows,key) {
-  const currentFeatures=features(rows,rows.length-1,key);
-  if(!currentFeatures)return {state:'insufficient_data',reason:'Need five continuous minutes of valid readings for this sensor.'};
-  const examples=[];
-  for(let i=0;i<rows.length;i++){
-    const targetTime=rows[i].time+HORIZON_MS;
-    if(targetTime>rows.at(-1).time)break;
-    const x=features(rows,i,key);if(!x)continue;
-    const target=rows.find((r,j)=>j>i && r.time>=targetTime);
-    if(!target || target.time-targetTime>20_000 || !Number.isFinite(target[key]))continue;
-    // A target separated by an outage must never become a training label.
-    const path=rows.slice(i,rows.indexOf(target)+1);
-    if(path.some((r,j)=>!Number.isFinite(r[key]) || (j && r.time-path[j-1].time>45_000)))continue;
-    examples.push({x,y:target[key]-rows[i][key],at:rows[i].time,targetAt:target.time});
+function forecastMetric(rows, key, issueAt) {
+  const currentAggregates = minuteAggregates(rows, key, issueAt);
+  const currentFeatures = featuresAt(currentAggregates, issueAt);
+  const currentRaw = [...rows].reverse().find(row => Number.isFinite(row[key]));
+  if (!currentRaw) return {state: 'missing', validationState: 'insufficient_data', estimate: null, baselineEstimate: null};
+  const persistence = currentRaw[key];
+  if (!currentFeatures) return {
+    state: 'ready', validationState: 'learning', model: 'persistence_baseline',
+    estimate: persistence, baselineEstimate: persistence, reason: 'Collecting a continuous 60-minute feature window.',
+    trainingCount: 0, holdoutCount: 0,
+  };
+
+  const examples = [];
+  const issues = issueRows(rows);
+  for (const issue of issues) {
+    if (issue.time >= rows.at(-1).time - HORIZON_MS) continue;
+    const x = featuresAt(minuteAggregates(rows, key, issue.time), issue.time);
+    if (!x) continue;
+    const index = rows.indexOf(issue);
+    const target = matchedTarget(rows, index, key, issue.time + HORIZON_MS);
+    if (target) examples.push({x: x.x, current: x.current, y: target[key] - x.current,
+      at: issue.time, targetAt: target.time});
   }
-  const validationSize=Math.min(40,Math.max(12,Math.floor(examples.length*.2)));
-  const validation=examples.slice(-validationSize);
-  // Purge overlapping five-minute labels before the holdout starts.
-  const train=validation.length?examples.filter(e=>e.targetAt<validation[0].at):[];
-  if(train.length<40 || validation.length<12)return {
-    state:'learning',reason:'Collecting labelled five-minute outcomes. Usually needs about 30 minutes of uninterrupted uploads.',
-    trainingCount:train.length,requiredTrainingCount:40,validationCount:validation.length};
-  const candidate=fit(train);
-  const candidateErrors=validation.map(e=>Math.abs(clamp(e.x[0]+candidate(e.x),key)-(e.x[0]+e.y)));
-  const baselineErrors=validation.map(e=>Math.abs(e.y));
-  const mlMae=mean(candidateErrors),baselineMae=mean(baselineErrors);
-  const useML=mlMae<baselineMae*.95;
-  const model=useML?fit(examples):()=>0;
-  const estimate=clamp(currentFeatures[0]+model(currentFeatures),key);
-  const residuals=(useML?candidateErrors:baselineErrors).slice().sort((a,b)=>a-b);
-  const errorBand=Math.max(ERROR_FLOORS[key],residuals[Math.ceil(residuals.length*.9)-1]);
-  return {state:'ready',model:useML?'ridge_regression':'persistence_baseline',estimate,
-    lower:clamp(estimate-errorBand,key),upper:clamp(estimate+errorBand,key),errorBand,
-    mae:useML?mlMae:baselineMae,mlMae,baselineMae,trainingCount:examples.length,
-    evaluationTrainingCount:train.length,validationCount:validation.length,
-    evaluationTrainingEnd:new Date(train.at(-1).targetAt).toISOString(),validationStart:new Date(validation[0].at).toISOString(),
-    evaluationEnd:new Date(validation.at(-1).targetAt).toISOString(),
-    reason:useML?'Learned model beat the unchanged-value baseline on the recent chronological holdout.':
-      'The learned model has not improved on the unchanged-value baseline; using that baseline.'};
+
+  const holdoutCount = Math.max(MIN_HOLDOUT, Math.ceil(examples.length * 0.25));
+  const holdout = examples.slice(-holdoutCount);
+  const train = holdout.length ? examples.filter(example => example.targetAt < holdout[0].at) : [];
+  const base = {
+    state: 'ready', validationState: 'learning', model: 'persistence_baseline',
+    estimate: persistence, baselineEstimate: persistence, trainingCount: train.length,
+    holdoutCount: holdout.length, holdoutMinimum: MIN_HOLDOUT,
+  };
+  if (train.length < MIN_TRAINING || holdout.length < MIN_HOLDOUT) {
+    return {...base, reason: 'Not enough one-night examples for a chronological holdout; showing persistence baseline.'};
+  }
+
+  const candidate = fit(train);
+  const candidateErrors = holdout.map(example => Math.abs(clamp(example.current + candidate(example.x), key) - (example.current + example.y)));
+  const baselineErrors = holdout.map(example => Math.abs(example.y));
+  const candidateMae = mean(candidateErrors), baselineMae = mean(baselineErrors);
+  const candidateRmse = rmse(candidateErrors), baselineRmse = rmse(baselineErrors);
+  const improved = candidateMae < baselineMae && candidateRmse <= baselineRmse;
+  const model = improved ? fit(examples) : null;
+  const estimate = improved ? clamp(currentFeatures.current + model(currentFeatures.x), key) : persistence;
+  const selectedErrors = improved ? candidateErrors : baselineErrors;
+  const bias = mean((improved ? holdout.map((example, index) =>
+    clamp(example.current + candidate(example.x), key) - (example.current + example.y)) :
+    holdout.map(example => -example.y)));
+  const sorted = selectedErrors.slice().sort((a, b) => a - b);
+  const p90 = sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.9) - 1)];
+  return {
+    state: 'ready', validationState: 'experimental',
+    model: improved ? 'ridge_trend' : 'persistence_baseline',
+    estimate, baselineEstimate: persistence,
+    lower: clamp(estimate - p90, key), upper: clamp(estimate + p90, key),
+    mae: improved ? candidateMae : baselineMae,
+    rmse: improved ? candidateRmse : baselineRmse,
+    bias, p90AbsoluteError: p90,
+    candidateMae, baselineMae, candidateRmse, baselineRmse,
+    trainingCount: train.length, holdoutCount: holdout.length,
+    holdoutStart: new Date(holdout[0].at).toISOString(),
+    holdoutEnd: new Date(holdout.at(-1).targetAt).toISOString(),
+    reason: improved ? 'Trend model beat persistence on this chronological one-night holdout; result remains experimental.' :
+      'Trend model did not beat persistence on this one-night holdout; showing the persistence baseline.',
+  };
 }
 
 export class ForecastEngine {
-  constructor(){this.states=new Map();}
-  assess(input,now=Date.now()) {
-    const latest=input.at(-1);
-    if(!latest)return {status:'insufficient_data',metrics:{},horizonMinutes:5,thresholds:LIMITS};
-    const rows=[];
-    for(const r of input){
-      const time=Date.parse(r.receivedAt);
-      if(r.deviceId!==latest.deviceId || !Number.isFinite(time) || time>now || time<now-6*60*60_000)continue;
-      if(rows.length && time-rows.at(-1).time<10_000)continue;
-      rows.push({...r,time});
-    }
-    const stale=now-Date.parse(latest.receivedAt)>45_000;
-    const metrics={};
-    for(const key of Object.keys(LIMITS)){
-      const current=latest[key],stateKey=latest.deviceId+':'+key;
-      const previous=this.states.get(stateKey);
+  constructor() { this.states = new Map(); }
+
+  assess(input, now = Date.now()) {
+    const latest = input.at(-1);
+    if (!latest) return {status: 'no_data', metrics: {}, horizonMinutes: 60, issueIntervalMinutes: 15};
+    const latestTime = Date.parse(latest.receivedAt);
+    const rows = input.map(row => ({...row, time: Date.parse(row.receivedAt)}))
+      .filter(row => row.deviceId === latest.deviceId && Number.isFinite(row.time) &&
+        row.time <= now && row.time >= now - HISTORY_MS)
+      .sort((a, b) => a.time - b.time);
+    const stale = !Number.isFinite(latestTime) || now - latestTime > 45_000;
+    const slot = Math.floor(latestTime / ISSUE_INTERVAL_MS);
+    const metrics = {};
+    for (const key of Object.keys(RANGES)) {
+      const stateKey = `${latest.deviceId}:${key}`;
+      const previous = this.states.get(stateKey);
       let forecast;
-      if(stale || !Number.isFinite(current) || !rows.length)forecast={state:stale?'offline':'missing',reason:stale?'Sensor uploads are stale.':'Current sensor reading is unavailable.'};
-      else if(previous?.sample===latest.receivedAt)forecast=previous.forecast;
-      else forecast=forecastMetric(rows,key);
-      const strong=forecast.state==='ready' && forecast.model==='ridge_regression' && current<LIMITS[key] && forecast.lower>LIMITS[key];
-      let streak=0;
-      if(strong){
-        streak=previous?.sample===latest.receivedAt?previous.streak:
-          previous && Date.parse(latest.receivedAt)-Date.parse(previous.sample)<=45_000?previous.streak+1:1;
-      }
-      const status=stale?'offline':!Number.isFinite(current)?'missing':current>=LIMITS[key]?'current_exceedance':
-        streak>=3?'predictive_warning':forecast.state==='ready' && forecast.estimate>LIMITS[key]?'watch':
-          forecast.state==='ready'?'normal':'learning';
-      metrics[key]={current,threshold:LIMITS[key],status,streak,forecast};
-      this.states.set(stateKey,{sample:latest.receivedAt,forecast,streak});
+      if (stale) forecast = {state: 'offline', validationState: 'unavailable', estimate: null, baselineEstimate: null,
+        reason: 'Sensor uploads are stale.'};
+      else if (!Number.isFinite(latest[key])) forecast = {state: 'missing', validationState: 'unavailable',
+        estimate: null, baselineEstimate: null, reason: 'Current sensor value is unavailable.'};
+      else if (previous?.slot === slot) forecast = previous.forecast;
+      else forecast = {...forecastMetric(rows, key, latestTime),
+        issuedAt: latest.receivedAt,
+        forecastFor: new Date(latestTime + HORIZON_MS).toISOString()};
+      metrics[key] = {current: Number.isFinite(latest[key]) ? latest[key] : null,
+        status: stale ? 'offline' : Number.isFinite(latest[key]) ? 'experimental' : 'missing',
+        forecast};
+      if (!stale && Number.isFinite(latest[key])) this.states.set(stateKey, {slot, forecast});
     }
-    if(this.states.size>384)this.states.clear();
-    const statuses=Object.values(metrics).map(m=>m.status);
-    const status=['offline','current_exceedance','predictive_warning','missing','watch','learning','normal'].find(s=>statuses.includes(s));
-    return {status,deviceId:latest.deviceId,asOf:latest.receivedAt,
-      horizonMinutes:5,forecastFor:new Date(Date.parse(latest.receivedAt)+HORIZON_MS).toISOString(),thresholds:LIMITS,metrics,
-      note:'Fictional demonstration limits. Error bands are empirical, not calibrated confidence intervals. No clinical or air-quality safety claims.'};
+    const activeForecast = Object.values(metrics).map(metric => metric.forecast).find(forecast => forecast.issuedAt);
+    return {
+      status: stale ? 'offline' : 'experimental',
+      deviceId: latest.deviceId,
+      asOf: latest.receivedAt,
+      issuedAt: stale ? null : activeForecast?.issuedAt || null,
+      horizonMinutes: 60,
+      issueIntervalMinutes: 15,
+      forecastFor: stale ? null : activeForecast?.forecastFor || null,
+      metrics,
+      note: 'One-night project pilot only. Experimental estimates are not operational warnings or safety predictions.',
+    };
   }
 }
+
+export {forecastMetric};

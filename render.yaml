@@ -11,6 +11,10 @@ services:
         value: 24.22.3
       - key: NODE_ENV
         value: production
+      - key: THINGSPEAK_CHANNEL_ID
+        value: "3594306"
+      - key: THINGSPEAK_READ_API_KEY
+        sync: false
       - key: DEVICE_API_KEY
         generateValue: true
       - key: DASHBOARD_PASSWORD

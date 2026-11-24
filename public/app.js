@@ -1,9 +1,7 @@
-import {cardState} from '/card-state.js';
 const $=id=>document.getElementById(id);
 let readings=[],busy=false,activeView='overview';
-const labels={temperature:'Temperature',humidity:'Humidity',mqRaw:'MQ-135 raw'};
-const units={temperature:'\u00b0C',humidity:'%',mqRaw:' raw'};
-const statuses={current_exceedance:'At or above threshold',predictive_warning:'Predictive warning',watch:'Forecast watch',normal:'No crossing predicted',learning:'Learning',missing:'Sensor unavailable',offline:'Sensor offline',insufficient_data:'Waiting for data'};
+const labels={temperature:'Temperature',humidity:'Relative humidity',mqRaw:'MQ-135 raw response'};
+const units={temperature:'\u00b0C',humidity:'%',mqRaw:' ADC count'};
 const format=(value,key)=>Number.isFinite(value)?(key==='mqRaw'?value.toFixed(0):value.toFixed(1))+units[key]:'Unavailable';
 const precise=(value,key)=>Number.isFinite(value)?value.toFixed(key==='mqRaw'?1:2)+units[key]:'Unavailable';
 const showLogin=()=>{$('login').hidden=false;$('dashboard').hidden=true;$('logout').hidden=true;$('connection').textContent='Sign in required';};
@@ -20,7 +18,7 @@ function chart(id,series,fixedMax){
   c.fillStyle='#7a8d81';if(!readings.length)c.fillText('Waiting for sensor readings',pad+15,95);else{c.fillText(new Date(first).toLocaleTimeString(),pad,h-5);const endLabel=new Date(last).toLocaleTimeString();c.fillText(endLabel,Math.max(pad,w-c.measureText(endLabel).width-8),h-5);}
 }
 function draw(){chart('climate',[{key:'temperature',color:'#287d70'},{key:'humidity',color:'#8c70b1'}]);chart('air',[{key:'mqRaw',color:'#c39842'}],1023);}
-const views={overview:['Overview','Environment overview','Your space, understood in real time.'],trends:['Sensor trends','Patterns over time','Explore how the environment and activity are changing.'],history:['Data log','The details behind the signal.','Review received measurements and export your latest samples.'],validation:['Validation','Do the predictions hold up?','Compare saved forecasts with the readings that actually followed.']};
+const views={overview:['Overview','Environmental overview','Single-zone prototype for live conditions and motion review.'],trends:['Sensor trends','Patterns over time','Review climate readings, experimental MQ-135 response, and PIR samples.'],history:['Data log','The details behind the readings.','Review received measurements and export recent samples.'],validation:['One-hour validation','Experimental forecast history','Review paired one-hour estimates and later readings from this pilot.']};
 document.querySelectorAll('[data-view]').forEach(button=>button.addEventListener('click',()=>{
   activeView=button.dataset.view;
   document.querySelectorAll('[data-view]').forEach(b=>{b.classList.toggle('active',b===button);if(b===button)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});
@@ -31,87 +29,148 @@ document.querySelectorAll('[data-view]').forEach(button=>button.addEventListener
 function motionBars(id,samples){
   $(id).replaceChildren(...samples.map(r=>{const bar=document.createElement('span');bar.dataset.motion=r.motion===null?'unknown':r.motion?'yes':'no';bar.title=`${new Date(r.receivedAt).toLocaleString()}: ${r.motion===null?'Unavailable':r.motion?'Motion detected':'No motion'}`;return bar;}));
 }
-function telemetry(assessment,live){
+function telemetry(environment,live,zone,forecast){
   const last=readings.at(-1),known=last&&last.motion!==null;
   const state=!live?(last?'offline':'unknown'):!known?'unknown':last.motion?'detected':'quiet';
   $('activityPanel').dataset.state=state;
   $('motion').textContent=state==='offline'?'Sensor offline':state==='unknown'?'Waiting for data':state==='detected'?'Motion detected':'No motion';
-  $('motionDescription').textContent=state==='detected'?'Movement registered in the latest interval':state==='quiet'?'No movement in the latest interval':state==='offline'?'Waiting for fresh sensor uploads':'PIR may be settling or unavailable';
+  $('motionDescription').textContent=state==='detected'?'Movement observed; NOC review required':state==='quiet'?'No movement observed in the latest interval':state==='offline'?'Waiting for fresh sensor uploads':'PIR may be settling or unavailable';
   const movement=readings.filter(r=>r.motion===true).at(-1);
-  $('motionLastSeen').textContent=movement?'Last movement: '+new Date(movement.receivedAt).toLocaleTimeString():'No movement in available history';
+  $('motionLastSeen').textContent=movement?'Last motion sample: '+new Date(movement.receivedAt).toLocaleTimeString():'No motion in available history';
   motionBars('motionTimeline',readings.slice(-48));motionBars('motionHistory',readings.slice(-100));
   $('sensorsOnline').textContent=`${live&&last?Object.keys(labels).filter(k=>Number.isFinite(last[k])).length+Number(known):0} / 4`;
-  const metrics=Object.values(assessment?.metrics||{});
-  $('currentAlerts').textContent=live?metrics.filter(m=>Number.isFinite(m.current)&&m.current>=m.threshold).length:'-';
-  $('forecastReady').textContent=`${live?metrics.filter(m=>m.forecast.state==='ready').length:0} / 3`;
+  const metrics=Object.values(environment?.metrics||{});
+  $('currentAlerts').textContent=live?metrics.filter(m=>['below_range','above_range'].includes(m.status)).length:'-';
+  const forecastCount=Object.values(forecast?.metrics||{}).filter(metric=>metric.forecast?.state==='ready'&&Number.isFinite(metric.forecast.estimate)).length;
+  $('forecastReady').textContent=`${live?forecastCount:0} / 2`;
+  $('zoneName').textContent=zone?.name||'Unmapped device';
   $('historyCount').textContent=`Showing latest ${Math.min(50,readings.length)} of ${readings.length} loaded readings. CSV exports all loaded readings.`;
+}
+function renderEnvironment(environment){
+  const statusLabels={normal:'Within provisional profile',current_alert:'Current rule breach',stale:'Readings are stale',incomplete:'Environmental data incomplete',missing:'Environmental data unavailable',no_data:'Waiting for sensor data',unmapped:'Device is not mapped'};
+  const status=environment?.status||'no_data';
+  $('environmentPanel').dataset.status=status;
+  $('environmentStatus').textContent=statusLabels[status]||'Status unavailable';
+  $('environmentHeading').textContent=environment?.zone?.name||'Zone conditions.';
+  const summary={
+    normal:'Current readings are within the configured provisional temperature and moisture rules. This is not a guarantee of equipment safety.',
+    current_alert:'One or more current readings are outside a provisional project rule. Review the affected measurement and confirm sensor location.',
+    stale:'The latest cloud receipt is older than the freshness limit. Treat the environmental status as unavailable until new readings arrive.',
+    incomplete:'One or more environmental inputs are unavailable, so the profile cannot be fully assessed.',
+    missing:'Environmental inputs are unavailable, so the profile cannot be assessed.',
+    no_data:'No readings have arrived yet.',
+    unmapped:'This device has no datacentre zone mapping.'
+  };
+  $('environmentSummary').textContent=summary[status]||'Environmental status is unavailable.';
+  $('forecastTime').textContent='One-hour temperature and RH forecast: not implemented yet. The legacy five-minute model is excluded from NOC decisions.';
+  const metrics=environment?.metrics||{};
+  const defs=[
+    {key:'temperatureC',title:'Temperature',rule:'18–27 °C',digits:1},
+    {key:'relativeHumidityPct',title:'Relative humidity',rule:'Upper cap 50%',digits:1},
+    {key:'dewPointC',title:'Calculated dew point',rule:'−9 to +15 °C',digits:1}
+  ];
+  $('environmentCards').replaceChildren(...defs.map(def=>{
+    const metric=metrics[def.key]||{value:null,status:'missing'};
+    const tone=metric.status==='within_range'?'green':['above_range','below_range'].includes(metric.status)?'red':metric.status==='stale'?'amber':'neutral';
+    const state=metric.status==='within_range'?'Within provisional range':metric.status==='below_range'?'Below provisional range':metric.status==='above_range'?'Above provisional range':metric.status==='stale'?'Stale':'Unavailable';
+    const card=document.createElement('section');card.className='sensor-comparison';
+    const title=document.createElement('h3');title.textContent=def.title;
+    const reading=document.createElement('article');reading.className='reading-card';reading.dataset.tone=tone;
+    const label=document.createElement('p');label.className='reading-label';label.textContent='LATEST VALUE';
+    const value=document.createElement('h4');value.className='reading-value';value.textContent=Number.isFinite(metric.value)?`${metric.value.toFixed(def.digits)}${metric.unit}`:'Unavailable';
+    const stateText=document.createElement('p');stateText.className='card-status';stateText.textContent=state;
+    const rule=document.createElement('p');rule.className='card-detail';rule.textContent=`Provisional rule: ${def.rule}`;
+    reading.append(label,value,stateText,rule);card.append(title,reading);return card;
+  }));
+}
+function renderForecasts(assessment){
+  const keys=['temperature','humidity'];
+  const metrics=assessment?.metrics||{};
+  const issuedAt=assessment?.issuedAt,forecastFor=assessment?.forecastFor;
+  $('forecastTime').textContent=forecastFor?`Issued ${new Date(issuedAt).toLocaleString()} / target ${new Date(forecastFor).toLocaleString()} / exact horizon: 60 minutes`:'One-hour forecast is waiting for fresh sensor data.';
+  const eligible=keys.map(key=>metrics[key]?.forecast).filter(Boolean);
+  const states=eligible.map(f=>f.validationState||'learning');
+  const stateText=states.includes('experimental')?'Experimental one-night holdout; not an operational warning.':states.includes('learning')?'Collecting a 60-minute history and one-night holdout.':'Forecast is unavailable.';
+  $('forecastValidationText').textContent=stateText;
+  $('forecastCards').replaceChildren(...keys.map(key=>{
+    const metric=metrics[key]||{};const forecast=metric.forecast||{};
+    const box=document.createElement('section');box.className='sensor-comparison';
+    const title=document.createElement('h3');title.textContent=`${labels[key]} / +60 min`;
+    const card=document.createElement('article');card.className='reading-card';card.dataset.tone='neutral';
+    const label=document.createElement('p');label.className='reading-label';label.textContent='EXPERIMENTAL ESTIMATE';
+    const value=document.createElement('h4');value.className='reading-value';value.textContent=format(forecast.estimate,key);
+    const method=document.createElement('p');method.className='card-status';method.textContent=forecast.model==='ridge_trend'?'Trend model':forecast.model==='persistence_baseline'?'Persistence baseline':'Waiting for history';
+    const baseline=document.createElement('p');baseline.className='card-detail';baseline.textContent=Number.isFinite(forecast.baselineEstimate)?`Persistence comparison: ${format(forecast.baselineEstimate,key)}`:forecast.reason||'Waiting for data.';
+    card.append(label,value,method,baseline);
+    if(Number.isFinite(forecast.mae)){
+      const evidence=document.createElement('p');evidence.className='card-detail';
+      evidence.textContent=`One-night holdout (${forecast.holdoutCount} outcomes): MAE ${precise(forecast.mae,key)}; persistence MAE ${precise(forecast.baselineMae,key)}; RMSE ${precise(forecast.rmse,key)}.`;
+      card.append(evidence);
+    }
+    box.append(title,card);return box;
+  }));
 }
 function renderValidation(report){
   const v=report||{matched:0,pending:0,expired:0,groups:[],recent:[]};
   $('validationMatched').textContent=v.matched;$('validationPending').textContent=v.pending;$('validationExpired').textContent=v.expired;
-  $('validationSummary').textContent=v.matched?`Pilot evaluation for ${v.deviceId}. Scores below use ${v.evaluatedWindow} recently matched forecasts. This is evidence gathering, not a safety certification.`:
-    v.pending?'Forecasts are being recorded. Their first real outcomes can be checked five minutes after issue.':
-      'No scored forecasts yet. Once a sensor model is ready, new uploads save its predictions automatically. Comparisons start five minutes later.';
+  $('validationSummary').textContent=v.matched?`Experimental one-hour pilot for ${v.deviceId}. Scores below use ${v.evaluatedWindow} recently matched forecast outcomes. The one-night sample does not establish operational reliability.`:
+    v.pending?'One-hour forecasts are being saved before their future outcomes arrive.':
+      'No matched one-hour outcomes yet. Forecasts are experimental and will be compared with persistence.';
   const row=values=>{const tr=document.createElement('tr');for(const value of values){const td=document.createElement('td');td.textContent=value;tr.append(td);}return tr;};
-  const empty=message=>{const tr=row([message]);tr.firstChild.colSpan=6;return tr;};
+  const empty=(message,colspan=8)=>{const tr=row([message]);tr.firstChild.colSpan=colspan;return tr;};
   $('validationRows').replaceChildren(...(v.groups.length?v.groups.map(g=>row([
-    labels[g.sensor],g.model==='ridge_regression'?'Learned regression':'No-change baseline',g.count,
-    precise(g.mae,g.sensor),precise(g.baselineMae,g.sensor),g.improvementPercent===null?'N/A (zero baseline error)':g.improvementPercent.toFixed(1)+'%'
-  ])):[empty('Waiting for matched five-minute outcomes.')]));
+    labels[g.sensor]||g.sensor,g.model==='ridge_trend'?'Trend regression':'Persistence baseline',g.count,
+    precise(g.mae,g.sensor),precise(g.rmse,g.sensor),precise(g.bias,g.sensor),precise(g.baselineMae,g.sensor),g.improvementPercent===null?'N/A (zero baseline error)':g.improvementPercent.toFixed(1)+'%'
+  ])):[empty('Waiting for matched one-hour outcomes.')]));
   $('validationRecent').replaceChildren(...(v.recent.length?v.recent.map(r=>row([
-    labels[r.sensor],new Date(r.issuedAt).toLocaleTimeString(),new Date(r.targetAt).toLocaleTimeString(),
+    labels[r.sensor]||r.sensor,new Date(r.issuedAt).toLocaleTimeString(),new Date(r.targetAt).toLocaleTimeString(),
     precise(r.estimate,r.sensor),precise(r.actual,r.sensor),precise(Math.abs(r.estimate-r.actual),r.sensor)
-  ])):[empty('New predictions will appear here after an outcome is matched.')]));
+  ])):[empty('New predictions will appear here after an outcome is matched.',6)]));
 }
-function predictions(assessment){
-  const a=assessment||{status:'insufficient_data',metrics:{}};
-  $('predictionStatus').textContent=statuses[a.status]||'Forecast unavailable';$('predictionPanel').dataset.status=a.status;
-  const summaries={current_exceedance:'One or more live readings are at or above your demonstration limits. The forecasts below separately show the outlook.',predictive_warning:'A learned forecast has remained above a limit, including its error band, for at least three distinct uploads. This is an early warning before a measured crossing.',watch:'A forecast suggests a crossing, but the error band or persistence checks do not yet support a predictive warning.',normal:'No crossing is predicted in five minutes for the available sensors. This is not a safety guarantee.',learning:'The model is collecting five-minute outcomes. Current exceedances can still be reported while it learns.',missing:'A sensor is unavailable. Review the individual results; missing values are not treated as normal.',offline:'Uploads are stale. Predictive alerts are paused until fresh readings arrive.',insufficient_data:'Waiting for sensor readings. Typically allow about 30 minutes of continuous history for model evaluation.'};
-  $('predictionSummary').textContent=summaries[a.status]||'Forecast unavailable.';
-  $('forecastTime').textContent=a.forecastFor?`Device ${a.deviceId} / forecast for ${new Date(a.forecastFor).toLocaleTimeString()} / based on ${new Date(a.asOf).toLocaleTimeString()}`:'';
-  const expanded=new Set([...document.querySelectorAll('.sensor-comparison')].filter(e=>e.querySelector('details')?.open).map(e=>e.dataset.sensor));
-  $('predictions').replaceChildren(...Object.keys(labels).map(key=>{
-    const m=a.metrics[key]||{current:null,threshold:{temperature:25,humidity:48,mqRaw:156}[key],forecast:{state:'insufficient_data',reason:'Waiting for sensor data.'}};
-    const f=m.forecast,tone=cardState(m,a.status==='offline'||m.status==='offline');
-    const box=document.createElement('section');box.className='sensor-comparison';box.dataset.sensor=key;
-    const title=document.createElement('h3');title.textContent=labels[key];
-    const pair=document.createElement('div');pair.className='card-pair';
-    const actual=document.createElement('article');actual.className='reading-card';actual.dataset.tone=tone.actual;
-    const actualLabel=document.createElement('p');actualLabel.className='reading-label';actualLabel.textContent='ACTUAL / NOW';
-    const actualValue=document.createElement('h4');actualValue.className='reading-value';actualValue.textContent=format(m.current,key);
-    const actualStatus=document.createElement('p');actualStatus.className='card-status';actualStatus.textContent=tone.actual==='neutral'?'Data unavailable':tone.label;
-    const limit=document.createElement('p');limit.className='card-detail';limit.textContent=`Threshold: ${format(m.threshold,key)} or above`;
-    actual.append(actualLabel,actualValue,actualStatus,limit);
-    const forecast=document.createElement('article');forecast.className='reading-card';forecast.dataset.tone=tone.forecast;
-    const forecastLabel=document.createElement('p');forecastLabel.className='reading-label';forecastLabel.textContent='FORECAST / +5 MIN';
-    const forecastValue=document.createElement('h4');forecastValue.className='reading-value';forecastValue.textContent=f.state==='ready'?format(f.estimate,key):'Not ready';
-    const forecastStatus=document.createElement('p');forecastStatus.className='card-status';forecastStatus.textContent=tone.actual==='red'?tone.label:tone.forecast==='amber'?tone.label:statuses[m.status]||'Waiting for data';
-    const note=document.createElement('p');note.className='card-detail';note.textContent=f.state==='ready'?`Error band: ${precise(f.lower,key)} to ${precise(f.upper,key)}`:f.reason;
-    forecast.append(forecastLabel,forecastValue,forecastStatus,note);
-    pair.append(actual,forecast);
-    const details=document.createElement('details');details.className='model-details';details.open=expanded.has(key);
-    const summary=document.createElement('summary');summary.textContent='Forecast details';
-    const explanation=document.createElement('p');explanation.className='forecast-explanation';
-    explanation.textContent=f.state==='ready'?`${f.model==='ridge_regression'?'Learned ridge regression':'Unchanged-value baseline'}. Recent mean absolute error: ${precise(f.mae,key)}; baseline: ${precise(f.baselineMae,key)}. Evaluated on ${f.validationCount} historical outcomes. ${f.reason}${m.streak?` Sustained ${Math.min(m.streak,3)}/3 uploads.`:''}`:f.reason+(f.trainingCount!==undefined?` Training examples: ${f.trainingCount}/${f.requiredTrainingCount}.`:'');
-    details.append(summary,explanation);box.append(title,pair,details);return box;
+function renderMotionEvents(events=[]){
+  const container=$('motionEvents');
+  if(!events.length){container.replaceChildren(Object.assign(document.createElement('p'),{className:'muted-meta',textContent:'No PIR motion intervals have been recorded.'}));return;}
+  const statusLabels={active:'Active motion',cleared:'Motion cleared',interrupted:'Data interrupted'};
+  container.replaceChildren(...events.map(event=>{
+    const row=document.createElement('article');row.className='motion-event';row.dataset.status=event.status;
+    const details=document.createElement('div');details.className='motion-event-details';
+    const title=document.createElement('strong');title.textContent=statusLabels[event.status]||'Motion interval';
+    const zone=document.createElement('span');zone.textContent=event.zoneId||'Unmapped zone';
+    const time=document.createElement('span');
+    const start=new Date(event.firstSeenAt).toLocaleString();
+    const end=event.clearedAt?new Date(event.clearedAt).toLocaleString():new Date(event.lastSeenAt).toLocaleString();
+    time.textContent=event.status==='active'?`First seen ${start}; last positive sample ${end}`:`${start} to ${end}`;
+    const review=document.createElement('span');review.className='motion-review-state';review.textContent=event.reviewState==='reviewed'?`Reviewed ${event.reviewedAt?new Date(event.reviewedAt).toLocaleString():''}`:'Awaiting NOC review';
+    details.append(title,zone,time,review);
+    if(event.reviewState!=='reviewed'){
+      const button=document.createElement('button');button.className='button-primary';button.type='button';button.textContent='Mark reviewed';button.dataset.reviewEvent=event.eventId;
+      row.append(details,button);
+    }else row.append(details);
+    return row;
   }));
 }
 async function refresh(){
   if(busy)return;busy=true;
   try{
-    const res=await fetch('/api/readings');if(res.status===401){showLogin();return;}if(!res.ok)throw Error('Server unavailable');
-    const data=await res.json();readings=data.readings;$('login').hidden=true;$('dashboard').hidden=false;$('logout').hidden=false;
+    const [res,eventRes]=await Promise.all([fetch('/api/readings'),fetch('/api/events?type=motion&limit=50')]);
+    if(res.status===401||eventRes.status===401){showLogin();return;}if(!res.ok||!eventRes.ok)throw Error(res.status===502?'ThingSpeak data is unavailable right now.':'Server unavailable');
+    const [data,eventData]=await Promise.all([res.json(),eventRes.json()]);readings=data.readings;$('login').hidden=true;$('dashboard').hidden=false;$('logout').hidden=false;
     const last=readings.at(-1),age=last?(Date.now()-Date.parse(last.receivedAt))/1000:Infinity;
-    $('connection').textContent=age<=45?'Live connection':last?'Sensor offline':'Waiting for device';$('connection').dataset.state=age<=45?'live':last?'offline':'waiting';$('updated').textContent=last?new Date(last.receivedAt).toLocaleString():'No readings received';
-    telemetry(data.assessment,age<=45);
+    const cloudSource=data.source==='ThingSpeak',cloudLive=data.sourceStatus==='live';
+    $('connection').textContent=cloudSource?(data.sourceStatus==='stale'?'ThingSpeak cache (upstream unavailable)':age<=45?'ThingSpeak live':last?'ThingSpeak data stale':'Waiting for ThingSpeak data'):age<=45?'Live connection':last?'Sensor offline':'Waiting for device';$('connection').dataset.state=cloudLive&&age<=45?'live':last?'offline':'waiting';$('updated').textContent=last?new Date(last.receivedAt).toLocaleString():'No readings received';
+    telemetry(data.environment,age<=45,data.zone,data.forecast);
+    renderEnvironment(data.environment);
+    renderForecasts(data.forecast);
+    renderMotionEvents(eventData.events);
     renderValidation(data.validation);
     $('notice').textContent=!last?'Connect your device to start monitoring.':age>45?'Readings are stale. Check device power, Wi-Fi and the USB bridge.':[last.temperature===null||last.humidity===null?'DHT22 reading unavailable.':'',last.mqRaw===null?'MQ-135 data missing or stale.':'',last.motion===null?'PIR is settling.':''].filter(Boolean).join(' ');
-    $('rows').replaceChildren(...readings.slice(-50).reverse().map(r=>{const tr=document.createElement('tr');for(const value of [new Date(r.receivedAt).toLocaleString(),r.deviceId,r.temperature===null?'-':r.temperature.toFixed(1),r.humidity===null?'-':r.humidity.toFixed(1),r.mqRaw??'-',r.motion===null?'Unknown':r.motion?'Detected':'Quiet']){const td=document.createElement('td');td.textContent=value;tr.append(td);}return tr;}));predictions(data.assessment);if(activeView==='trends')draw();
-  }catch{$('connection').textContent='Connection interrupted';$('connection').dataset.state='offline';$('notice').textContent='Dashboard cannot reach the server. Displayed readings may be stale.';telemetry(null,false);predictions({status:'offline',metrics:{}});}finally{busy=false;}
+    $('rows').replaceChildren(...readings.slice(-50).reverse().map(r=>{const tr=document.createElement('tr');for(const value of [new Date(r.receivedAt).toLocaleString(),r.zoneId||r.deviceId,r.temperature===null?'-':r.temperature.toFixed(1),r.humidity===null?'-':r.humidity.toFixed(1),r.mqRaw??'-',r.motion===null?'Unknown':r.motion?'Detected':'Quiet']){const td=document.createElement('td');td.textContent=value;tr.append(td);}return tr;}));if(activeView==='trends')draw();
+  }catch(error){const cloudError=error instanceof Error&&error.message.startsWith('ThingSpeak');$('connection').textContent=cloudError?'ThingSpeak unavailable':'Connection interrupted';$('connection').dataset.state='offline';$('notice').textContent=cloudError?`${error.message} Displayed readings may be stale.`:'Dashboard cannot reach the server. Displayed readings may be stale.';telemetry(null,false,null,null);renderEnvironment({status:'stale',metrics:{}});renderForecasts(null);}finally{busy=false;}
 }
 $('login').addEventListener('submit',async e=>{e.preventDefault();$('loginError').textContent='';try{const res=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:$('password').value})});if(!res.ok)throw Error('Sign-in failed. Check your password.');$('password').value='';await refresh();}catch(e){$('loginError').textContent=e.message;}});
+$('motionEvents').addEventListener('click',async e=>{const button=e.target.closest('[data-review-event]');if(!button)return;button.disabled=true;try{const res=await fetch(`/api/events/${button.dataset.reviewEvent}/review`,{method:'POST'});if(!res.ok)throw Error('Could not mark this motion interval reviewed.');await refresh();}catch{$('notice').textContent='Review update failed. Check the connection and try again.';button.disabled=false;}});
 $('logout').onclick=async()=>{await fetch('/api/logout',{method:'POST'});readings=[];showLogin();};
-$('export').onclick=()=>{const fields=['receivedAt','deviceId','temperature','humidity','mqRaw','motion'];const csv=[fields.join(','),...readings.map(r=>fields.map(f=>r[f]??'').join(','))].join('\r\n');const url=URL.createObjectURL(new Blob([csv],{type:'text/csv'})),a=document.createElement('a');a.href=url;a.download='venue-readings.csv';a.click();URL.revokeObjectURL(url);};
-$('validationExport').onclick=()=>{const a=document.createElement('a');a.href='/api/validation/export';a.download='venue-forecast-validation.json';a.click();};
+$('export').onclick=()=>{const fields=['receivedAt','zoneId','deviceId','temperature','humidity','mqRaw','motion'];const csv=[fields.join(','),...readings.map(r=>fields.map(f=>r[f]??'').join(','))].join('\r\n');const url=URL.createObjectURL(new Blob([csv],{type:'text/csv'})),a=document.createElement('a');a.href=url;a.download='datacentre-readings.csv';a.click();URL.revokeObjectURL(url);};
+$('validationExport').onclick=()=>{const a=document.createElement('a');a.href='/api/validation/export';a.download='datacentre-one-hour-validation.json';a.click();};
 window.addEventListener('resize',()=>{if(!$('dashboard').hidden)draw();});refresh();setInterval(refresh,5000);
 

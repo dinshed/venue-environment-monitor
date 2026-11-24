@@ -1,4 +1,6 @@
-# Predictive monitoring
+# Legacy five-minute predictive monitoring
+
+> **Superseded for the data-centre rebuild.** This document describes the earlier five-minute venue demonstration. The active implementation now targets experimental one-hour temperature/RH forecasts and uses `ONE_HOUR_FORECAST_PLAN.md` for its data and validation constraints. Do not cite the five-minute results as evidence for the one-hour pilot.
 
 The dashboard now separates live exceedances from five-minute forecasts. Fictional limits are reached at 25 C, 48% humidity and 156 MQ-135 raw units; equality counts as a current exceedance. They are not validated health, air-quality or venue safety limits.
 
