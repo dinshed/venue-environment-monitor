@@ -45,6 +45,13 @@ function telemetry(environment,live,zone,forecast){
   $('zoneName').textContent=zone?.name||'Unmapped device';
   $('historyCount').textContent=`Showing latest ${Math.min(50,readings.length)} of ${readings.length} loaded readings. CSV exports all loaded readings.`;
 }
+function paintActualReading(id,metric,key,rule,digits){
+  const card=$(id),status=metric?.status||'missing';
+  card.dataset.tone=status==='within_range'?'green':['above_range','below_range'].includes(status)?'red':status==='stale'?'amber':'neutral';
+  card.querySelector('.reading-value').textContent=Number.isFinite(metric?.value)?`${metric.value.toFixed(digits)}${metric.unit||units[key]}`:'Unavailable';
+  card.querySelector('.card-status').textContent=status==='within_range'?'Within range':status==='above_range'?'Above provisional limit':status==='below_range'?'Below provisional limit':status==='stale'?'Stale':'Unavailable';
+  card.querySelector('.card-detail').textContent=rule;
+}
 function renderEnvironment(environment){
   const statusLabels={normal:'Within provisional profile',current_alert:'Current rule breach',stale:'Readings are stale',incomplete:'Environmental data incomplete',missing:'Environmental data unavailable',no_data:'Waiting for sensor data',unmapped:'Device is not mapped'};
   const status=environment?.status||'no_data';
@@ -63,23 +70,24 @@ function renderEnvironment(environment){
   $('environmentSummary').textContent=summary[status]||'Environmental status is unavailable.';
   const metrics=environment?.metrics||{};
   const rules=environment?.rules||{};
+  paintActualReading('actualTemperature',metrics.temperatureC,'temperature',`Provisional rule: ${rules.temperatureC?.low??18}-${rules.temperatureC?.high??27} �C`,1);
+  paintActualReading('actualHumidity',metrics.relativeHumidityPct,'humidity',`Provisional rule: upper cap ${rules.relativeHumidityPct?.high??50}%`,1);
   const defs=[
     {key:'temperatureC',title:'Temperature',rule:`${rules.temperatureC?.low??18}-${rules.temperatureC?.high??27} �C`,digits:1},
     {key:'relativeHumidityPct',title:'Relative humidity',rule:`Upper cap ${rules.relativeHumidityPct?.high??50}%`,digits:1},
     {key:'mq135Raw',title:'MQ-135 raw response',rule:`Provisional alert above ${rules.mq135Raw?.high??600} ADC counts`,digits:0},
-    {key:'dewPointC',title:'Calculated dew point',rule:'Monitor only; does not control the actuator',digits:1}
   ];
-  $('environmentCards').replaceChildren(...defs.map(def=>{
+  $('environmentCards').replaceChildren(...defs.filter(def=>def.key==='mq135Raw').map(def=>{
     const metric=metrics[def.key]||{value:null,status:'missing'};
-    const tone=metric.status==='within_range'?'green':['above_range','below_range'].includes(metric.status)&&def.key!=='dewPointC'?'red':metric.status==='stale'?'amber':'neutral';
-    const state=metric.status==='within_range'?'Within range':metric.status==='below_range'?(def.key==='dewPointC'?'Below reference range':'Below provisional limit'):metric.status==='above_range'?(def.key==='dewPointC'?'Above reference range':'Above provisional limit'):metric.status==='stale'?'Stale':'Unavailable';
+    const tone=metric.status==='within_range'?'green':['above_range','below_range'].includes(metric.status)?'red':metric.status==='stale'?'amber':'neutral';
+    const state=metric.status==='within_range'?'Within range':metric.status==='below_range'?'Below provisional limit':metric.status==='above_range'?'Above provisional limit':metric.status==='stale'?'Stale':'Unavailable';
     const card=document.createElement('section');card.className='sensor-comparison';
     const title=document.createElement('h3');title.textContent=def.title;
     const reading=document.createElement('article');reading.className='reading-card';reading.dataset.tone=tone;
-    const label=document.createElement('p');label.className='reading-label';label.textContent='LATEST VALUE';
+    const label=document.createElement('p');label.className='reading-label';label.textContent='ACTUAL';
     const value=document.createElement('h4');value.className='reading-value';value.textContent=Number.isFinite(metric.value)?`${metric.value.toFixed(def.digits)}${metric.unit}`:'Unavailable';
     const stateText=document.createElement('p');stateText.className='card-status';stateText.textContent=state;
-    const rule=document.createElement('p');rule.className='card-detail';rule.textContent=`${def.key==='dewPointC'?'Reference:':'Provisional rule:'} ${def.rule}`;
+    const rule=document.createElement('p');rule.className='card-detail';rule.textContent=`Provisional rule: ${def.rule}`;
     reading.append(label,value,stateText,rule);card.append(title,reading);return card;
   }));
 }
@@ -87,28 +95,13 @@ function renderForecasts(assessment){
   const keys=['temperature','humidity'];
   const metrics=assessment?.metrics||{};
   const issuedAt=assessment?.issuedAt,forecastFor=assessment?.forecastFor;
-  $('forecastTime').textContent=forecastFor?`Issued ${new Date(issuedAt).toLocaleString()} / target ${new Date(forecastFor).toLocaleString()} / exact horizon: 60 minutes`:'One-hour forecast is waiting for fresh sensor data.';
-  const eligible=keys.map(key=>metrics[key]?.forecast).filter(Boolean);
-  const models=eligible.map(f=>f.model);
-  const stateText=models.includes('ridge_trend')?'Trend model passed a chronological holdout; results remain experimental.':models.includes('live_linear_trend')?'Live trend forecast refreshed every minute from recent samples; experimental, not an operational warning.':models.includes('persistence_baseline')?'Using the persistence baseline until enough recent data supports a trend forecast.':'Forecast is unavailable.';
-  $('forecastValidationText').textContent=stateText;
-  $('forecastCards').replaceChildren(...keys.map(key=>{
+  $('forecastTime').textContent=forecastFor?`Updated ${new Date(issuedAt).toLocaleTimeString()} � predicted for ${new Date(forecastFor).toLocaleTimeString()}`:'Waiting for fresh sensor readings.';
+  for(const key of keys){
     const metric=metrics[key]||{};const forecast=metric.forecast||{};
-    const box=document.createElement('section');box.className='sensor-comparison';
-    const title=document.createElement('h3');title.textContent=`${labels[key]} / +60 min`;
-    const card=document.createElement('article');card.className='reading-card';card.dataset.tone='neutral';
-    const label=document.createElement('p');label.className='reading-label';label.textContent='EXPERIMENTAL ESTIMATE';
-    const value=document.createElement('h4');value.className='reading-value';value.textContent=format(forecast.estimate,key);
-    const method=document.createElement('p');method.className='card-status';method.textContent=forecast.model==='ridge_trend'?'Validated trend model':forecast.model==='live_linear_trend'?'Live 15-minute trend':forecast.model==='persistence_baseline'?'Persistence baseline':'Waiting for history';
-    const baseline=document.createElement('p');baseline.className='card-detail';baseline.textContent=Number.isFinite(forecast.baselineEstimate)?`Persistence comparison: ${format(forecast.baselineEstimate,key)}`:forecast.reason||'Waiting for data.';
-    card.append(label,value,method,baseline);
-    if(Number.isFinite(forecast.mae)){
-      const evidence=document.createElement('p');evidence.className='card-detail';
-      evidence.textContent=`One-night holdout (${forecast.holdoutCount} outcomes): MAE ${precise(forecast.mae,key)}; persistence MAE ${precise(forecast.baselineMae,key)}; RMSE ${precise(forecast.rmse,key)}.`;
-      card.append(evidence);
-    }
-    box.append(title,card);return box;
-  }));
+    const card=$(key==='temperature'?'predictedTemperature':'predictedHumidity');
+    card.querySelector('.reading-value').textContent=format(forecast.estimate,key);
+    card.querySelector('.card-detail').textContent=forecast.state==='offline'?'Waiting for fresh readings':forecast.state==='missing'?'Current reading unavailable':'Updated every minute';
+  }
 }
 function renderValidation(report){
   const v=report||{matched:0,pending:0,expired:0,groups:[],recent:[]};
