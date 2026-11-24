@@ -119,3 +119,10 @@ footer{font-size:11px;margin-top:29px}
 @media(max-width:980px){.sidebar{width:215px;padding:27px 17px}.app-shell{margin-left:215px}main{padding:28px}.climate-pairs-grid{grid-template-columns:1fr}.summary-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:700px){.sidebar{width:auto;padding:14px 18px}.sidebar .brand{font-size:13px}.sidebar .brand-symbol{width:36px;height:36px;flex-basis:36px;font-size:20px}.sidebar .brand small{display:block;font-size:10px}.sidebar nav{width:100%;justify-content:space-between}.nav-item{font-size:11px;padding:8px 7px}.nav-item>span{font-size:14px}.app-shell{margin:0}.topbar{height:56px;padding:0 18px}main{padding:22px 16px}.page-heading{align-items:center}h1{font-size:27px}.page-heading>div>p:last-child{font-size:13px}.updated{max-width:135px}.updated span{font-size:8px}.updated strong{font-size:10px}.activity-panel{padding:18px}.activity-main h2{font-size:24px}.activity-main p{font-size:12px}.activity-meta{font-size:9px}.environment-alerts{padding:17px}.summary-grid{gap:9px}.summary-card{padding:12px}.summary-card p{font-size:11px}.summary-card strong{font-size:20px}.section-title h2{font-size:20px}.reading-card{min-height:125px;padding:15px}.reading-value{font-size:29px}.predicted-reading .reading-value{font-size:27px}.reading-label{font-size:9px}}
 @media(max-width:420px){.brand{letter-spacing:.4px}.sidebar{gap:8px}.nav-item{font-size:10px}.updated{display:none}.summary-grid{grid-template-columns:1fr 1fr}.summary-card{gap:8px}.summary-icon{width:27px;height:27px}.reading-value{font-size:25px}}
+
+/* Pair live PIR status with the air-quality reading. */
+.air-motion-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;align-items:stretch}
+.air-motion-grid .mq-card-grid{max-width:none;align-content:start}
+.air-motion-grid .mq-card-grid .sensor-comparison{max-width:none;height:100%}
+.air-motion-grid .activity-panel{height:100%;box-sizing:border-box}
+@media(max-width:980px){.air-motion-grid{grid-template-columns:1fr}}

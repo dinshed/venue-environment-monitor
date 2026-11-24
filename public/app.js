@@ -162,8 +162,7 @@ function renderEnvironmentalAlerts(alerts=[]){
     const value=document.createElement('span');value.textContent=`${Number(alert.value).toFixed(alert.sensor==='mqRaw'?0:1)} ${alert.unit} / limit ${Number(alert.threshold).toFixed(alert.sensor==='mqRaw'?0:1)} ${alert.unit}`;
     head.append(title,value);
     const action=document.createElement('p');action.className='environment-alert-action';action.textContent=alert.recommendation;
-    const status=document.createElement('p');status.className='environment-alert-status';status.textContent=alert.acknowledgedAt?'Acknowledged; LED returns to normal when readings recover.':'Active � take action, then clear to acknowledge.';
-    card.append(head,action,status);
+    card.append(head,action);
     if(!alert.acknowledgedAt){const button=document.createElement('button');button.className='button-secondary';button.type='button';button.dataset.clearAlert=alert.alertId;button.textContent='Clear alert';card.append(button);}
     return card;
   }));
