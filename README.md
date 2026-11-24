@@ -1,18 +1,18 @@
 # Data Centre NOC environmental monitoring prototype
 
-Single-zone prototype using the existing Arduino Uno, ESP8266 NodeMCU, DHT22, PIR and MQ-135 setup. The public, read-only dashboard presents temperature, relative humidity, calculated dew point, PIR motion samples, and the MQ-135 raw response as an experimental trend. The NodeMCU firmware writes to private ThingSpeak channel 3594306. The server-side ThingSpeak read proxy is deployed on the Render-hosted dashboard, and the channel Read API Key is configured in Render. Live readings are available without a dashboard login. Packet Tracer is a separate network simulation.
+Single-zone prototype using the existing Arduino Uno, ESP8266 NodeMCU, DHT22, PIR and MQ-135 setup. The public dashboard presents temperature, relative humidity, calculated dew point, PIR motion samples, and MQ-135 raw response. Engineers can review environmental alerts and motion events. The NodeMCU writes to private ThingSpeak channel 3594306; the Render server reads it through a server-side proxy. Dashboard readings do not require a login. Packet Tracer is a separate network simulation.
 
-The dashboard now applies a **provisional project profile**: 18-27 C, dew point -9 to +15 C, and a 50% relative-humidity cap. Confirm the applicable ASHRAE A1-A4 guidance and the DHT22 location before using the profile operationally. The MQ-135 has no actionable threshold and does not provide a calibrated concentration, gas identity, or AQI. Motion indicates movement only; it does not confirm unauthorized access or identify a person.
+Environmental actuator limits are provisional: temperature 18-27 C, relative humidity <=50%, and MQ-135 raw response >600 ADC counts. The MQ-135 threshold is an experimental raw-count trigger, not a calibrated gas concentration. High temperature recommends checking cooling/turning on AC; high humidity recommends running the dehumidifier; high MQ response recommends ventilation and source inspection. Dew point remains informational and PIR does not control the LED. Confirm project limits and sensor location before operational use.
 
 The one-hour temperature and humidity forecast is an experimental live pilot. It refreshes forecasts every minute for a target 60 minutes later, using a recent 15-minute linear trend when enough fresh samples exist and the persistence baseline otherwise. It records later outcomes and compares the trend estimate against persistence. A single night cannot establish dependable operational performance; forecasts do not trigger LED alerts. See [ONE_HOUR_FORECAST_PLAN.md](ONE_HOUR_FORECAST_PLAN.md) for the collection and evaluation limits.
 
-The existing NodeMCU LEDs are assigned to centrally computed states: steady green means readings are fresh and within the provisional profile; steady amber means a warning or stale readings; blinking amber means an unreviewed PIR event, missing required inputs, or no cloud data; steady red means a provisional temperature/dew-point/humidity limit has been crossed. Blinking amber toggles every 100 ms (100 ms on, 100 ms off; 200 ms per full cycle). Red remains latched until fresh measurements return safely inside the profile. The MQ-135 raw response cannot trigger red. Render computes the state from ThingSpeak readings and motion state; the NodeMCU polls the actuator command every five seconds over HTTPS. If no valid command arrives for 20 seconds, it blinks amber; a previously received red remains latched until a fresh non-red command arrives.
+The existing NodeMCU LEDs use these central states: green when fresh temperature, humidity and MQ-135 values are within limits; steady amber for near-limit or stale data; blinking amber for missing environmental input or no data; red when any of the three environmental thresholds is crossed. Acknowledging an alert does not cancel a current breach. As soon as a fresh reading shows all three parameters back within limits, the server sends the recomputed green or warning state and the LED leaves red. Motion review has no effect on the actuator. Blinking amber toggles every 100 ms (100 ms on, 100 ms off; 200 ms per cycle). The NodeMCU polls the protected command endpoint every five seconds over HTTPS; if no valid command arrives for 20 seconds it falls back to blinking amber.
 
 Before enabling the command path, set one random ACTUATOR_API_KEY value in the Render service environment and in the ignored local firmware/VenueMonitor/secrets.h. Keep it out of GitHub. The endpoint is unavailable until this shared key is configured. Then upload the updated NodeMCU sketch. The project keeps the existing D5/D6/D7 LED pin mapping and wiring.
 
 ## Current hardware path
 
-Uno MQ-135  laptop USB bridge  NodeMCU. NodeMCU combines MQ raw readings with its DHT22/PIR readings and uploads over HTTPS every 15 seconds. Keep the laptop bridge running. PIR requires 60 seconds to settle; unknown readings are sent as null, never zero. MQ data older than 10 seconds is marked missing. This is not a calibrated CO2 or safety monitoring system.
+Uno MQ-135 → laptop USB bridge → NodeMCU. NodeMCU combines MQ raw readings with its DHT22/PIR readings and uploads over HTTPS every 15 seconds. Keep the laptop bridge running. PIR requires 60 seconds to settle; unknown readings are sent as null, never zero. MQ data older than 10 seconds is marked missing. This is not a calibrated CO₂ or safety monitoring system.
 
 ## Local run
 
@@ -53,15 +53,6 @@ Private ThingSpeak channel 3594306 is configured for temperature (C), relative h
 {"deviceId":"venue-01","temperature":24.5,"humidity":60,"mqRaw":320,"motion":true}
 ```
 
-Temperature range -40-80 C, humidity 0-100%, MQ integer 0-1023, motion boolean. Each measurement may be null when unavailable. Missing fields are rejected. The server maps the existing `venue-01` device identifier to `dc-zone-01`; this is an application mapping and does not require a firmware payload change. `GET /api/readings`, `GET /api/events?type=motion`, and `GET /api/validation/export` are public. The dashboard is read-only; motion-review writes return 403. `POST /api/readings` and `GET /api/device/actuator` remain protected by their device and actuator keys. The ThingSpeak Read API Key remains server-side.
+Temperature range -40-80 C, humidity 0-100%, MQ integer 0-1023, motion boolean. Each measurement may be null when unavailable. `GET /api/readings`, `GET /api/events?type=motion`, and `GET /api/validation/export` are public. The local implementation adds `POST /api/alerts/:id/clear` to acknowledge an environmental alert and `POST /api/events/:id/review` to close a PIR review. Those two POST routes have no authentication, so confirm public write access before publishing them. `POST /api/readings` and `GET /api/device/actuator` remain protected by their device and actuator keys. The ThingSpeak Read API Key remains server-side.
 
 The NodeMCU reads its centrally computed LED command from GET /api/device/actuator using the X-Actuator-Key request header. The endpoint uses the latest ThingSpeak record and unreviewed motion events to return green, amber, amber_blink, or red. Set ACTUATOR_API_KEY in Render and the matching macro in the ignored NodeMCU secrets.h before flashing the firmware.
-
-
-
-
-
-
-
-
-
