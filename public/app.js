@@ -48,24 +48,23 @@ function telemetry(environment,live,zone,forecast){
 function renderEnvironment(environment){
   const statusLabels={normal:'Within provisional profile',current_alert:'Current rule breach',stale:'Readings are stale',incomplete:'Environmental data incomplete',missing:'Environmental data unavailable',no_data:'Waiting for sensor data',unmapped:'Device is not mapped'};
   const status=environment?.status||'no_data';
-  $('environmentPanel').dataset.status=status;
+  $('alertPanel').dataset.status=status;
   $('environmentStatus').textContent=statusLabels[status]||'Status unavailable';
   $('environmentHeading').textContent=environment?.zone?.name||'Zone conditions.';
   const summary={
-    normal:'Temperature, relative humidity and MQ-135 response are within their provisional actuator limits. Dew point is displayed for reference only.',
-    current_alert:'A temperature, relative-humidity or MQ-135 threshold is crossed. The alert card names the measurement and recommended response.',
-    stale:'The latest cloud receipt is older than the freshness limit. Treat the environmental status as unavailable until new readings arrive.',
-    incomplete:'One or more environmental inputs are unavailable, so the profile cannot be fully assessed.',
-    missing:'Environmental inputs are unavailable, so the profile cannot be assessed.',
-    no_data:'No readings have arrived yet.',
-    unmapped:'This device has no datacentre zone mapping.'
+    normal:'No active environmental alerts',
+    current_alert:'Action required',
+    stale:'Telemetry delayed; readings need review',
+    incomplete:'Required sensor data is incomplete',
+    missing:'Environmental readings unavailable',
+    no_data:'Waiting for sensor readings',
+    unmapped:'Device zone mapping is unavailable'
   };
   $('environmentSummary').textContent=summary[status]||'Environmental status is unavailable.';
-  $('forecastTime').textContent='One-hour forecasts refresh every minute from the latest ThingSpeak readings.';
   const metrics=environment?.metrics||{};
   const rules=environment?.rules||{};
   const defs=[
-    {key:'temperatureC',title:'Temperature',rule:`${rules.temperatureC?.low??18}-${rules.temperatureC?.high??27} °C`,digits:1},
+    {key:'temperatureC',title:'Temperature',rule:`${rules.temperatureC?.low??18}-${rules.temperatureC?.high??27} �C`,digits:1},
     {key:'relativeHumidityPct',title:'Relative humidity',rule:`Upper cap ${rules.relativeHumidityPct?.high??50}%`,digits:1},
     {key:'mq135Raw',title:'MQ-135 raw response',rule:`Provisional alert above ${rules.mq135Raw?.high??600} ADC counts`,digits:0},
     {key:'dewPointC',title:'Calculated dew point',rule:'Monitor only; does not control the actuator',digits:1}
@@ -155,10 +154,14 @@ function renderMotionEvents(events=[]){
 function renderEnvironmentalAlerts(alerts=[]){
   const panel=$('alertPanel'),container=$('environmentAlerts');
   const active=alerts.filter(alert=>alert.status==='active');
-  panel.hidden=active.length===0;
   $('alertCount').textContent=`${active.length} active`;
   $('currentAlerts').textContent=active.length;
-  if(!active.length){container.replaceChildren();return;}
+  $('alertListTitle').textContent=active.length?'Review and acknowledge':'No active breaches';
+  if(!active.length){
+    const item=document.createElement('p');item.className='environment-alert-empty';
+    item.textContent='No environmental threshold is currently breached. The LED state above reflects the latest temperature, humidity and MQ-135 readings.';
+    container.replaceChildren(item);return;
+  }
   container.replaceChildren(...active.map(alert=>{
     const card=document.createElement('article');card.className='environment-alert';card.dataset.acknowledged=alert.acknowledgedAt?'true':'false';
     const head=document.createElement('div');head.className='environment-alert-head';
@@ -166,7 +169,7 @@ function renderEnvironmentalAlerts(alerts=[]){
     const value=document.createElement('span');value.textContent=`${Number(alert.value).toFixed(alert.sensor==='mqRaw'?0:1)} ${alert.unit} / limit ${Number(alert.threshold).toFixed(alert.sensor==='mqRaw'?0:1)} ${alert.unit}`;
     head.append(title,value);
     const action=document.createElement('p');action.className='environment-alert-action';action.textContent=alert.recommendation;
-    const status=document.createElement('p');status.className='environment-alert-status';status.textContent=alert.acknowledgedAt?'Cleared by engineer; awaiting a sensor reading back within the limit. The red LED remains on while the breach continues.':'Active — review the recommended response, then clear this alert to acknowledge it.';
+    const status=document.createElement('p');status.className='environment-alert-status';status.textContent=alert.acknowledgedAt?'Cleared by engineer; awaiting a sensor reading back within the limit. The red LED remains on while the breach continues.':'Active - review the recommended response, then clear this alert to acknowledge it.';
     card.append(head,action,status);
     if(!alert.acknowledgedAt){const button=document.createElement('button');button.className='button-secondary';button.type='button';button.dataset.clearAlert=alert.alertId;button.textContent='Clear alert';card.append(button);}
     return card;
@@ -174,7 +177,7 @@ function renderEnvironmentalAlerts(alerts=[]){
 }
 function renderActuator(command){
   const state=command?.state||'unknown';
-  const labels={green:'Green — stable',amber:'Amber — warning',amber_blink:'Blinking amber — review required',red:'Red — environmental limit crossed'};
+  const labels={green:'Green - stable',amber:'Amber - warning',amber_blink:'Blinking amber - review required',red:'Red - environmental limit crossed'};
   const reasons={
     within_environmental_profile:'Temperature, humidity and MQ-135 response are within their configured limits. Motion review does not affect this light.',
     approaching_environmental_limit:'A temperature, humidity or MQ-135 reading is approaching its configured limit.',
@@ -195,17 +198,19 @@ async function refresh(){
     const [res,eventRes]=await Promise.all([fetch('/api/readings'),fetch('/api/events?type=motion&limit=50')]);
     if(!res.ok||!eventRes.ok)throw Error(res.status===502?'ThingSpeak data is unavailable right now.':'Server unavailable');
     const [data,eventData]=await Promise.all([res.json(),eventRes.json()]);readings=data.readings;$('dashboard').hidden=false;
-    const last=readings.at(-1),age=last?(Date.now()-Date.parse(last.receivedAt))/1000:Infinity;
+    const last=readings.at(-1),ageMs=last?Math.max(0,Date.now()-Date.parse(last.receivedAt)):Infinity;
+    const freshnessMs=Number.isFinite(data.freshnessMs)?data.freshnessMs:45_000;
+    const live=ageMs<=freshnessMs;
     const cloudSource=data.source==='ThingSpeak',cloudLive=data.sourceStatus==='live';
-    $('connection').textContent=cloudSource?(data.sourceStatus==='stale'?'ThingSpeak cache (upstream unavailable)':age<=45?'ThingSpeak live':last?'ThingSpeak data stale':'Waiting for ThingSpeak data'):age<=45?'Live connection':last?'Sensor offline':'Waiting for device';$('connection').dataset.state=cloudLive&&age<=45?'live':last?'offline':'waiting';$('updated').textContent=last?new Date(last.receivedAt).toLocaleString():'No readings received';
-    telemetry(data.environment,age<=45,data.zone,data.forecast);
+    $('connection').textContent=cloudSource?(data.sourceStatus==='stale'?'ThingSpeak refresh delayed':live?'ThingSpeak live':last?'ThingSpeak data stale':'Waiting for ThingSpeak data'):live?'Live connection':last?'Sensor offline':'Waiting for device';$('connection').dataset.state=cloudLive&&live?'live':last?'offline':'waiting';$('updated').textContent=last?new Date(last.receivedAt).toLocaleString():'No readings received';
+    telemetry(data.environment,live,data.zone,data.forecast);
     renderActuator(data.actuator);
     renderEnvironmentalAlerts(data.alerts||[]);
     renderEnvironment(data.environment);
     renderForecasts(data.forecast);
     renderMotionEvents(eventData.events);
     renderValidation(data.validation);
-    $('notice').textContent=!last?'Connect your device to start monitoring.':age>45?'Readings are stale. Check device power, Wi-Fi and the USB bridge.':[last.temperature===null||last.humidity===null?'DHT22 reading unavailable.':'',last.mqRaw===null?'MQ-135 data missing or stale.':'',last.motion===null?'PIR is settling.':''].filter(Boolean).join(' ');
+    $('notice').textContent=!last?'Connect your device to start monitoring.':!live?'No ThingSpeak sample has arrived within 45 seconds. Check the NodeMCU, Wi-Fi, USB bridge and ThingSpeak write response.':[last.temperature===null||last.humidity===null?'DHT22 reading unavailable.':'',last.mqRaw===null?'MQ-135 data missing or stale.':'',last.motion===null?'PIR is settling.':''].filter(Boolean).join(' ');
     $('rows').replaceChildren(...readings.slice(-50).reverse().map(r=>{const tr=document.createElement('tr');for(const value of [new Date(r.receivedAt).toLocaleString(),r.zoneId||r.deviceId,r.temperature===null?'-':r.temperature.toFixed(1),r.humidity===null?'-':r.humidity.toFixed(1),r.mqRaw??'-',r.motion===null?'Unknown':r.motion?'Detected':'Quiet']){const td=document.createElement('td');td.textContent=value;tr.append(td);}return tr;}));if(activeView==='trends')draw();
   }catch(error){const cloudError=error instanceof Error&&error.message.startsWith('ThingSpeak');$('connection').textContent=cloudError?'ThingSpeak unavailable':'Connection interrupted';$('connection').dataset.state='offline';$('notice').textContent=cloudError?`${error.message} Displayed readings may be stale.`:'Dashboard cannot reach the server. Displayed readings may be stale.';telemetry(null,false,null,null);renderEnvironment({status:'stale',metrics:{}});renderForecasts(null);}finally{busy=false;}
 }
@@ -224,3 +229,4 @@ $('motionEvents').addEventListener('click',async event=>{
 $('export').onclick=()=>{const fields=['receivedAt','zoneId','deviceId','temperature','humidity','mqRaw','motion'];const csv=[fields.join(','),...readings.map(r=>fields.map(f=>r[f]??'').join(','))].join('\r\n');const url=URL.createObjectURL(new Blob([csv],{type:'text/csv'})),a=document.createElement('a');a.href=url;a.download='datacentre-readings.csv';a.click();URL.revokeObjectURL(url);};
 $('validationExport').onclick=()=>{const a=document.createElement('a');a.href='/api/validation/export';a.download='datacentre-one-hour-validation.json';a.click();};
 window.addEventListener('resize',()=>{if(!$('dashboard').hidden)draw();});refresh();setInterval(refresh,5000);
+
