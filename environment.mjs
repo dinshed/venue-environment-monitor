@@ -8,9 +8,12 @@ export const ZONE = Object.freeze({
   sensorLocation: 'Unverified: confirm whether the DHT22 represents equipment-inlet conditions',
 });
 
+// Device posts to ThingSpeak every 15 seconds; 45 seconds allows three intervals.
+export const SENSOR_STALE_MS = 45_000;
+
 export const ENVIRONMENT_RULES = Object.freeze({
   temperatureC: Object.freeze({ low: 18, high: 27, unit: '\u00B0C', label: 'Equipment-inlet temperature' }),
-  dewPointC: Object.freeze({ low: -9, high: 15, unit: '°C', label: 'Calculated dew point' }),
+  dewPointC: Object.freeze({ low: -9, high: 15, unit: '�C', label: 'Calculated dew point' }),
   relativeHumidityPct: Object.freeze({ high: 50, unit: '%', label: 'Relative humidity cap' }),
   mq135Raw: Object.freeze({ high: Number(process.env.MQ135_RAW_HIGH_LIMIT) || 600, unit: 'ADC count', label: 'MQ-135 raw response' }),
 });
@@ -48,7 +51,7 @@ export function assessEnvironment(reading, now = Date.now()) {
 
   const receivedAt = Date.parse(reading.receivedAt);
   const ageMs = Number.isFinite(receivedAt) ? Math.max(0, now - receivedAt) : Infinity;
-  const stale = ageMs > 45_000;
+  const stale = ageMs > SENSOR_STALE_MS;
   const temperature = Number.isFinite(reading.temperature) ? reading.temperature : null;
   const humidity = Number.isFinite(reading.humidity) ? reading.humidity : null;
   const dewPoint = calculateDewPointC(temperature, humidity);
@@ -84,3 +87,4 @@ export function assessEnvironment(reading, now = Date.now()) {
     note: 'Temperature, relative humidity and experimental MQ-135 raw response are actuator inputs. Dew point is informational only. The MQ-135 count limit is a provisional project trigger, not a calibrated concentration.',
   };
 }
+
