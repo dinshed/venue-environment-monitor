@@ -19,7 +19,7 @@ services:
         sync: false
       - key: ACTUATOR_API_KEY
         sync: false
-      - key: RESEND_API_KEY
+      - key: BREVO_API_KEY
         sync: false
       - key: ALERT_EMAIL_FROM
         sync: false

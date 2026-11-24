@@ -63,4 +63,4 @@ The NodeMCU reads its centrally computed LED command from GET /api/device/actuat
 
 The service queues notifications for new environmental threshold breaches, prediction-led warnings, and new PIR motion intervals. Messages are addressed to the two configured project recipients. Warning emails are deduplicated per parameter and hour; failed messages are retried from the outbox.
 
-Configure `RESEND_API_KEY` and `ALERT_EMAIL_FROM` in Render. The sender must be verified by the email provider. Email delivery stays disabled until both settings are present.
+Configure `BREVO_API_KEY` and `ALERT_EMAIL_FROM` in Render. Brevo requires the sender address to be registered and verified by email. For this proof of concept, an owned Gmail address can be verified as a sender without DNS access, though Brevo may rewrite the displayed sender address because free-email domains cannot be authenticated. Email delivery stays disabled until both settings are present.
