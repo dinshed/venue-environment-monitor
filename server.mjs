@@ -185,7 +185,8 @@ export function createApp({deviceKey, dbPath=':memory:'}) {
   };
   const actuatorCommand = readings => {
     const latest = readings.at(-1) || null;
-    return { ...decideActuator(latest), issuedAt: new Date().toISOString(), validForMs: 20_000 };
+    const forecast = forecastEngine.assess(readings);
+    return { ...decideActuator(latest, { forecast }), issuedAt: new Date().toISOString(), validForMs: 20_000 };
   };
   const body = async req => { let data=''; for await (const chunk of req) { data+=chunk; if(Buffer.byteLength(data)>4096) throw Error('Request too large'); } return JSON.parse(data); };
   const server = http.createServer(async (req,res) => {
