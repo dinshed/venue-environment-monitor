@@ -45,7 +45,7 @@ export function decideActuator(reading, { now = Date.now(), forecast = null } = 
         ? 'Check the HVAC heating and room setpoint. Confirm the sensor is measuring the intended equipment-inlet area, then recheck the temperature.'
         : 'Check cooling and airflow. Turn on or adjust the AC, then recheck the temperature.',
     });
-  } else if (nearBoundary(temperature, t.low, t.high, WARNING_MARGIN.temperatureC)) {
+  } else if (predictedTemperature === null && nearBoundary(temperature, t.low, t.high, WARNING_MARGIN.temperatureC)) {
     const low = temperature <= t.low + WARNING_MARGIN.temperatureC;
     warnings.push({
       parameter: 'Temperature', source: 'current reading', value: temperature,
@@ -61,7 +61,7 @@ export function decideActuator(reading, { now = Date.now(), forecast = null } = 
       threshold: h.high, direction: 'upper', unit: h.unit,
       recommendation: 'Prepare to turn on the dehumidifier. Check airflow and condensate drainage, then recheck relative humidity.',
     });
-  } else if (nearBoundary(humidity, null, h.high, WARNING_MARGIN.relativeHumidityPct)) {
+  } else if (predictedHumidity === null && nearBoundary(humidity, null, h.high, WARNING_MARGIN.relativeHumidityPct)) {
     warnings.push({
       parameter: 'Relative humidity', source: 'current reading', value: humidity,
       threshold: h.high, direction: 'upper', unit: h.unit,
