@@ -19,6 +19,4 @@ services:
         sync: false
       - key: DEVICE_API_KEY
         generateValue: true
-      - key: DASHBOARD_PASSWORD
-        generateValue: true
 

@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { timingSafeEqual, randomBytes, createHmac } from 'node:crypto';
+import { timingSafeEqual } from 'node:crypto';
 import { ForecastEngine } from './forecast.mjs';
 import { OneHourValidationStore } from './one-hour-validation.mjs';
 import { ZONE, assessEnvironment } from './environment.mjs';
@@ -22,8 +22,8 @@ export function validateReading(x) {
   return {deviceId:x.deviceId,temperature:x.temperature,humidity:x.humidity,mqRaw:x.mqRaw,motion:x.motion};
 }
 const equal = (a,b) => typeof a === 'string' && Buffer.byteLength(a) === Buffer.byteLength(b) && timingSafeEqual(Buffer.from(a),Buffer.from(b));
-export function createApp({deviceKey, dashboardPassword, dbPath=':memory:', secure=false}) {
-  if (!deviceKey || !dashboardPassword) throw Error('Set DEVICE_API_KEY and DASHBOARD_PASSWORD');
+export function createApp({deviceKey, dbPath=':memory:'}) {
+  if (!deviceKey) throw Error('Set DEVICE_API_KEY');
   if (dbPath !== ':memory:') mkdirSync(dirname(dbPath),{recursive:true});
   const db = new DatabaseSync(dbPath);
   db.exec(`PRAGMA journal_mode=WAL;
@@ -45,8 +45,6 @@ export function createApp({deviceKey, dashboardPassword, dbPath=':memory:', secu
       entryId INTEGER PRIMARY KEY,
       importedAt TEXT NOT NULL
     );`);
-  const signingKey = randomBytes(32);
-  const sign = value => createHmac('sha256',signingKey).update(value).digest('hex');
   const insert = db.prepare('INSERT INTO readings(receivedAt,deviceId,temperature,humidity,mqRaw,motion) VALUES(?,?,?,?,?,?)');
   const recent = db.prepare('SELECT * FROM readings ORDER BY id DESC LIMIT ?');
   const forDevice = db.prepare('SELECT * FROM readings WHERE deviceId=? ORDER BY id DESC LIMIT 6000');
@@ -152,7 +150,6 @@ export function createApp({deviceKey, dashboardPassword, dbPath=':memory:', secu
     redActuatorLatched = decision.redLatched;
     return { ...decision, issuedAt: new Date().toISOString(), validForMs: 20_000 };
   };
-  let loginWindow = Date.now(), loginAttempts = 0;
   const body = async req => { let data=''; for await (const chunk of req) { data+=chunk; if(Buffer.byteLength(data)>4096) throw Error('Request too large'); } return JSON.parse(data); };
   const server = http.createServer(async (req,res) => {
     res.setHeader('X-Content-Type-Options','nosniff');
@@ -161,23 +158,8 @@ export function createApp({deviceKey, dashboardPassword, dbPath=':memory:', secu
     res.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
     const send=(status,data)=>{res.writeHead(status,{'Content-Type':'application/json'});res.end(JSON.stringify(data));};
     const url=new URL(req.url,'http://localhost');
-    const cookie=(req.headers.cookie||'').split(';').map(x=>x.trim()).find(x=>x.startsWith('session='))?.slice(8)||'';
-    const [expiry,signature]=cookie.split('.');
-    const loggedIn=Number(expiry)>Date.now() && equal(signature,sign(expiry));
     try {
       if(req.method==='GET' && url.pathname==='/health') return send(200,{status:'ok'});
-      if(req.method==='POST' && url.pathname==='/api/login') {
-        if(Date.now()-loginWindow>60000){loginWindow=Date.now();loginAttempts=0;}
-        if(++loginAttempts>20){res.setHeader('Retry-After','60');return send(429,{error:'Too many sign-in attempts. Try again in a minute.'});}
-        const input=await body(req);
-        if(!equal(input.password,dashboardPassword)) return send(401,{error:'Incorrect password'});
-        const expires=String(Date.now()+8*60*60*1000);
-        res.setHeader('Set-Cookie',`session=${expires}.${sign(expires)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800${secure?'; Secure':''}`);
-        return send(200,{ok:true});
-      }
-      if(req.method==='POST' && url.pathname==='/api/logout') {
-        res.setHeader('Set-Cookie','session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0');return send(200,{ok:true});
-      }
       if(req.method==='POST' && url.pathname==='/api/readings') {
         if(!equal(req.headers['x-api-key'],deviceKey)) return send(401,{error:'Invalid device key'});
         const x=validateReading(await body(req));
@@ -190,7 +172,6 @@ export function createApp({deviceKey, dashboardPassword, dbPath=':memory:', secu
         return send(201,{ok:true,receivedAt});
       }
       if(req.method==='GET' && url.pathname==='/api/readings') {
-        if(!loggedIn) return send(401,{error:'Please sign in'});
         const limit=Math.max(1,Math.min(1000,Number(url.searchParams.get('limit'))||300));
         if (thingSpeakChannelId) {
           try {
@@ -241,7 +222,6 @@ export function createApp({deviceKey, dashboardPassword, dbPath=':memory:', secu
         });
       }
       if(req.method==='GET' && url.pathname==='/api/events' && url.searchParams.get('type')==='motion') {
-        if(!loggedIn) return send(401,{error:'Please sign in'});
         expireStaleMotionEvents.run(new Date(Date.now()-45_000).toISOString());
         const limit=Math.max(1,Math.min(100,Number(url.searchParams.get('limit'))||50));
         return send(200,{events:recentMotionEvents.all(ZONE.zoneId,Math.floor(limit)),zone:ZONE,
@@ -257,16 +237,8 @@ export function createApp({deviceKey, dashboardPassword, dbPath=':memory:', secu
         }
       }
       const reviewMatch=req.method==='POST' && url.pathname.match(/^\/api\/events\/(\d+)\/review$/);
-      if(reviewMatch) {
-        if(!loggedIn) return send(401,{error:'Please sign in'});
-        const eventId=Number(reviewMatch[1]);
-        if(!findMotionEvent.get(eventId)) return send(404,{error:'Motion event not found'});
-        const reviewedAt=new Date().toISOString();
-        reviewMotionEvent.run(reviewedAt,eventId);
-        return send(200,{ok:true,eventId,reviewState:'reviewed',reviewedAt});
-      }
+      if(reviewMatch) return send(403,{error:'The public dashboard is read-only'});
       if(req.method==='GET' && url.pathname==='/api/validation/export') {
-        if(!loggedIn)return send(401,{error:'Please sign in'});
         res.setHeader('Content-Disposition','attachment; filename="datacentre-one-hour-validation.json"');
         const device=latestDevice.get()?.deviceId;
         return send(200,{exportedAt:new Date().toISOString(),summary:validation.summary(device),forecasts:validation.export(device)});
@@ -284,7 +256,7 @@ export function createApp({deviceKey, dashboardPassword, dbPath=':memory:', secu
   return server;
 }
 if(process.argv[1] && fileURLToPath(import.meta.url)===process.argv[1]) {
-  const server=createApp({deviceKey:process.env.DEVICE_API_KEY,dashboardPassword:process.env.DASHBOARD_PASSWORD,dbPath:process.env.DB_PATH||join(root,'data/readings.sqlite'),secure:process.env.NODE_ENV==='production'});
+  const server=createApp({deviceKey:process.env.DEVICE_API_KEY,dbPath:process.env.DB_PATH||join(root,'data/readings.sqlite')});
   server.listen(Number(process.env.PORT)||3000,'0.0.0.0',()=>console.log('Data centre NOC monitor listening'));
 }
 

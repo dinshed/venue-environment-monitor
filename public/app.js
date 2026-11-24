@@ -4,7 +4,6 @@ const labels={temperature:'Temperature',humidity:'Relative humidity',mqRaw:'MQ-1
 const units={temperature:'\u00b0C',humidity:'%',mqRaw:' ADC count'};
 const format=(value,key)=>Number.isFinite(value)?(key==='mqRaw'?value.toFixed(0):value.toFixed(1))+units[key]:'Unavailable';
 const precise=(value,key)=>Number.isFinite(value)?value.toFixed(key==='mqRaw'?1:2)+units[key]:'Unavailable';
-const showLogin=()=>{$('login').hidden=false;$('dashboard').hidden=true;$('logout').hidden=true;$('connection').textContent='Sign in required';};
 function chart(id,series,fixedMax){
   const canvas=$(id),w=canvas.clientWidth,h=260,dpr=window.devicePixelRatio||1;
   if(!w)return;
@@ -142,10 +141,7 @@ function renderMotionEvents(events=[]){
     time.textContent=event.status==='active'?`First seen ${start}; last positive sample ${end}`:`${start} to ${end}`;
     const review=document.createElement('span');review.className='motion-review-state';review.textContent=event.reviewState==='reviewed'?`Reviewed ${event.reviewedAt?new Date(event.reviewedAt).toLocaleString():''}`:'Awaiting NOC review';
     details.append(title,zone,time,review);
-    if(event.reviewState!=='reviewed'){
-      const button=document.createElement('button');button.className='button-primary';button.type='button';button.textContent='Mark reviewed';button.dataset.reviewEvent=event.eventId;
-      row.append(details,button);
-    }else row.append(details);
+    row.append(details);
     return row;
   }));
 }
@@ -170,8 +166,8 @@ async function refresh(){
   if(busy)return;busy=true;
   try{
     const [res,eventRes]=await Promise.all([fetch('/api/readings'),fetch('/api/events?type=motion&limit=50')]);
-    if(res.status===401||eventRes.status===401){showLogin();return;}if(!res.ok||!eventRes.ok)throw Error(res.status===502?'ThingSpeak data is unavailable right now.':'Server unavailable');
-    const [data,eventData]=await Promise.all([res.json(),eventRes.json()]);readings=data.readings;$('login').hidden=true;$('dashboard').hidden=false;$('logout').hidden=false;
+    if(!res.ok||!eventRes.ok)throw Error(res.status===502?'ThingSpeak data is unavailable right now.':'Server unavailable');
+    const [data,eventData]=await Promise.all([res.json(),eventRes.json()]);readings=data.readings;$('dashboard').hidden=false;
     const last=readings.at(-1),age=last?(Date.now()-Date.parse(last.receivedAt))/1000:Infinity;
     const cloudSource=data.source==='ThingSpeak',cloudLive=data.sourceStatus==='live';
     $('connection').textContent=cloudSource?(data.sourceStatus==='stale'?'ThingSpeak cache (upstream unavailable)':age<=45?'ThingSpeak live':last?'ThingSpeak data stale':'Waiting for ThingSpeak data'):age<=45?'Live connection':last?'Sensor offline':'Waiting for device';$('connection').dataset.state=cloudLive&&age<=45?'live':last?'offline':'waiting';$('updated').textContent=last?new Date(last.receivedAt).toLocaleString():'No readings received';
@@ -185,9 +181,6 @@ async function refresh(){
     $('rows').replaceChildren(...readings.slice(-50).reverse().map(r=>{const tr=document.createElement('tr');for(const value of [new Date(r.receivedAt).toLocaleString(),r.zoneId||r.deviceId,r.temperature===null?'-':r.temperature.toFixed(1),r.humidity===null?'-':r.humidity.toFixed(1),r.mqRaw??'-',r.motion===null?'Unknown':r.motion?'Detected':'Quiet']){const td=document.createElement('td');td.textContent=value;tr.append(td);}return tr;}));if(activeView==='trends')draw();
   }catch(error){const cloudError=error instanceof Error&&error.message.startsWith('ThingSpeak');$('connection').textContent=cloudError?'ThingSpeak unavailable':'Connection interrupted';$('connection').dataset.state='offline';$('notice').textContent=cloudError?`${error.message} Displayed readings may be stale.`:'Dashboard cannot reach the server. Displayed readings may be stale.';telemetry(null,false,null,null);renderEnvironment({status:'stale',metrics:{}});renderForecasts(null);}finally{busy=false;}
 }
-$('login').addEventListener('submit',async e=>{e.preventDefault();$('loginError').textContent='';try{const res=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:$('password').value})});if(!res.ok)throw Error('Sign-in failed. Check your password.');$('password').value='';await refresh();}catch(e){$('loginError').textContent=e.message;}});
-$('motionEvents').addEventListener('click',async e=>{const button=e.target.closest('[data-review-event]');if(!button)return;button.disabled=true;try{const res=await fetch(`/api/events/${button.dataset.reviewEvent}/review`,{method:'POST'});if(!res.ok)throw Error('Could not mark this motion interval reviewed.');await refresh();}catch{$('notice').textContent='Review update failed. Check the connection and try again.';button.disabled=false;}});
-$('logout').onclick=async()=>{await fetch('/api/logout',{method:'POST'});readings=[];showLogin();};
 $('export').onclick=()=>{const fields=['receivedAt','zoneId','deviceId','temperature','humidity','mqRaw','motion'];const csv=[fields.join(','),...readings.map(r=>fields.map(f=>r[f]??'').join(','))].join('\r\n');const url=URL.createObjectURL(new Blob([csv],{type:'text/csv'})),a=document.createElement('a');a.href=url;a.download='datacentre-readings.csv';a.click();URL.revokeObjectURL(url);};
 $('validationExport').onclick=()=>{const a=document.createElement('a');a.href='/api/validation/export';a.download='datacentre-one-hour-validation.json';a.click();};
 window.addEventListener('resize',()=>{if(!$('dashboard').hidden)draw();});refresh();setInterval(refresh,5000);

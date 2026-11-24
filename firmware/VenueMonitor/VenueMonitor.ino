@@ -167,7 +167,7 @@ void applyActuatorLeds() {
   const String state = redCommandLatched ? String("red") :
                        commandFresh ? actuatorState : String("amber_blink");
   const bool blinking = state == "amber_blink";
-  if (blinking && millis() - lastAmberToggle >= 500) {
+  if (blinking && millis() - lastAmberToggle >= 100) {
     lastAmberToggle = millis();
     amberOn = !amberOn;
   }
