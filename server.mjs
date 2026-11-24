@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { timingSafeEqual } from 'node:crypto';
 import { ForecastEngine } from './forecast.mjs';
 import { OneHourValidationStore } from './one-hour-validation.mjs';
-import { ZONE, assessEnvironment } from './environment.mjs';
+import { ZONE, SENSOR_STALE_MS, assessEnvironment } from './environment.mjs';
 import { decideActuator } from './actuator.mjs';
 import { evaluateEnvironmentalAlerts } from './environment-alerts.mjs';
 
@@ -147,7 +147,9 @@ export function createApp({deviceKey, dbPath=':memory:'}) {
     }
     const endpoint = new URL(`https://api.thingspeak.com/channels/${thingSpeakChannelId}/feeds.json`);
     endpoint.searchParams.set('api_key', thingSpeakReadKey);
-    endpoint.searchParams.set('results', '1000');
+    // ThingSpeak caches feed responses with >100 entries for up to five minutes.
+    // Keep this at 100 or fewer so the dashboard receives current records.
+    endpoint.searchParams.set('results', '100');
     const response = await fetch(endpoint, {signal: AbortSignal.timeout(8_000)});
     if (!response.ok) throw Error(`ThingSpeak returned HTTP ${response.status}`);
     const payload = await response.json();
@@ -224,6 +226,7 @@ export function createApp({deviceKey, dbPath=':memory:'}) {
               alerts: activeEnvironmentAlerts.all(),
               source: 'ThingSpeak',
               sourceStatus: cloud.status,
+              freshnessMs: SENSOR_STALE_MS,
               channelId: thingSpeakChannelId,
             });
           } catch {
@@ -240,6 +243,7 @@ export function createApp({deviceKey, dbPath=':memory:'}) {
                 alerts: activeEnvironmentAlerts.all(),
                 source: 'ThingSpeak',
                 sourceStatus: 'stale',
+                freshnessMs: SENSOR_STALE_MS,
                 channelId: thingSpeakChannelId,
               });
             }
@@ -314,3 +318,4 @@ if(process.argv[1] && fileURLToPath(import.meta.url)===process.argv[1]) {
   const server=createApp({deviceKey:process.env.DEVICE_API_KEY,dbPath:process.env.DB_PATH||join(root,'data/readings.sqlite')});
   server.listen(Number(process.env.PORT)||3000,'0.0.0.0',()=>console.log('Data centre NOC monitor listening'));
 }
+
