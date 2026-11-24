@@ -28,3 +28,94 @@
 @media(max-width:980px){.climate-pairs-grid{grid-template-columns:1fr}}
 .button-secondary{font:inherit;font-size:10px;font-weight:600}
 
+/* Refined dashboard type scale and spacing */
+:root{font-family:Inter,"Aptos","Segoe UI",Arial,sans-serif;color:#1d3443;background:#f4f7f9;--muted:#687d8b;--line:#dfe7ec;--navy:#102736;--teal:#087e79}
+body{font-size:15px;line-height:1.55;-webkit-font-smoothing:antialiased}
+.sidebar{width:248px;padding:30px 20px;background:#102736}
+.brand{gap:13px;font-size:15px;letter-spacing:1.15px;line-height:1.35}
+.brand-symbol{flex:0 0 42px;width:42px;height:42px;font-size:23px}
+.brand small{font-size:11px;line-height:1.4;margin-top:4px;color:#a6bac6}
+.nav-caption{margin:38px 12px 13px;font-size:10px;letter-spacing:1.7px}
+.nav-item{font-size:14px;padding:12px 13px}
+.app-shell{margin-left:248px}
+.topbar{height:70px;padding:0 42px}
+.breadcrumb{font-size:13px}
+.connection{font-size:12px;padding:8px 13px}
+main{padding:34px 42px}
+.page-heading{margin-bottom:28px}
+.eyebrow{font-size:10px;letter-spacing:1.55px;margin-bottom:8px}
+h1{font-size:34px;letter-spacing:-1.2px;font-weight:650}
+.page-heading>div>p:last-child{font-size:15px;color:#6d808d;margin-top:7px}
+.updated{max-width:260px}
+.updated span{font-size:10px;letter-spacing:1.2px}
+.updated strong{font-size:12px}
+article{border-radius:15px;box-shadow:0 5px 20px #17344808}
+.overview-hero{grid-template-columns:1fr;gap:16px}
+.activity-panel{padding:23px 25px;min-height:0;border-radius:15px;background:linear-gradient(120deg,#113c49,#0d6663)}
+.activity-panel .eyebrow{font-size:10px}
+.activity-live{font-size:9px;letter-spacing:.8px}
+.activity-main{margin:15px 0;min-height:58px}
+.activity-main h2{font-size:27px;letter-spacing:-.6px}
+.activity-main p{font-size:13px;margin-top:4px}
+.activity-meta{font-size:11px;margin-top:11px}
+.motion-timeline{height:21px;gap:4px}
+.environment-alerts{margin:16px 0 0;padding:21px 24px;border-radius:15px}
+.environment-alerts h2{font-size:20px}
+.alert-zone{font-size:13px;color:#70818b;margin:5px 0 0}
+.actuator-card{margin:15px 0 18px;padding:15px 18px;gap:18px;border-radius:12px}
+.actuator-lamp{width:22px;height:22px;flex:0 0 22px}
+.actuator-card .eyebrow{font-size:9px}
+.actuator-card strong{font-size:15px}
+.actuator-card p:not(.eyebrow){font-size:13px;line-height:1.55}
+.alert-list-heading{margin-bottom:9px}
+.alert-list-heading .eyebrow{margin:0}
+.alert-list-heading h3{font-size:16px;margin-top:3px}
+.range-label{font-size:12px}
+.environment-alert-empty{font-size:13px;color:#627783;margin:7px 0}
+.environment-alert{padding:15px 17px;border-radius:11px}
+.environment-alert-head strong{font-size:15px}
+.environment-alert-head span{font-size:13px}
+.environment-alert-action{font-size:14px;line-height:1.55}
+.environment-alert-status{font-size:12px}
+.button-secondary,.button-primary{font-size:13px}
+.summary-grid{gap:14px;margin:16px 0 25px}
+.summary-card{padding:16px 19px;align-items:center;gap:13px}
+.summary-icon{width:32px;height:32px;font-size:18px}
+.summary-card p{font-size:13px}
+.summary-card strong{font-size:23px;margin-top:1px}
+.section-title{margin:29px 0 12px}
+.section-title h2{font-size:23px}
+.muted-meta{font-size:12px;line-height:1.6}
+.climate-pairs-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+.climate-pair{display:grid;gap:10px}
+.climate-pair>h3{font-size:16px;margin:0 0 1px;color:#385362}
+.reading-card{min-height:138px;padding:17px 18px;border-radius:12px}
+.reading-label{font-size:10px;letter-spacing:1px}
+.reading-value{font-size:33px;margin:15px 0 8px;letter-spacing:-1.2px;font-variant-numeric:tabular-nums}
+.card-status{font-size:12px;margin:0 0 5px}
+.card-detail{font-size:11px;line-height:1.5}
+.predicted-reading{min-height:116px;border-top-color:#95aab6}
+.predicted-reading .reading-value{font-size:30px;margin:12px 0 5px}
+.mq-card-grid{grid-template-columns:minmax(0,1fr);max-width:620px}
+.sensor-comparison{padding:18px;border-radius:14px}
+.sensor-comparison>h3{font-size:15px;margin:1px 0 12px}
+.sensor-comparison .reading-card{min-height:155px}
+.motion-review{margin:0 0 21px;border-radius:14px}
+.motion-review>summary{padding:16px 20px}
+.motion-review>summary strong{font-size:15px}
+.motion-review>summary small{font-size:12px}
+.motion-review>summary .eyebrow{font-size:9px}
+.motion-review-content{padding:18px 20px}
+.motion-event-details{font-size:12px}
+.motion-event-details strong{font-size:14px}
+.motion-event .button-secondary{font-size:12px}
+.charts{gap:18px}
+.charts article{padding:23px}
+.charts h2{font-size:18px}
+.legend{font-size:12px}
+table{font-size:13px}
+th{font-size:12px}
+footer{font-size:11px;margin-top:29px}
+@media(max-width:980px){.sidebar{width:215px;padding:27px 17px}.app-shell{margin-left:215px}main{padding:28px}.climate-pairs-grid{grid-template-columns:1fr}.summary-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:700px){.sidebar{width:auto;padding:14px 18px}.sidebar .brand{font-size:13px}.sidebar .brand-symbol{width:36px;height:36px;flex-basis:36px;font-size:20px}.sidebar .brand small{display:block;font-size:10px}.sidebar nav{width:100%;justify-content:space-between}.nav-item{font-size:11px;padding:8px 7px}.nav-item>span{font-size:14px}.app-shell{margin:0}.topbar{height:56px;padding:0 18px}main{padding:22px 16px}.page-heading{align-items:center}h1{font-size:27px}.page-heading>div>p:last-child{font-size:13px}.updated{max-width:135px}.updated span{font-size:8px}.updated strong{font-size:10px}.activity-panel{padding:18px}.activity-main h2{font-size:24px}.activity-main p{font-size:12px}.activity-meta{font-size:9px}.environment-alerts{padding:17px}.summary-grid{gap:9px}.summary-card{padding:12px}.summary-card p{font-size:11px}.summary-card strong{font-size:20px}.section-title h2{font-size:20px}.reading-card{min-height:125px;padding:15px}.reading-value{font-size:29px}.predicted-reading .reading-value{font-size:27px}.reading-label{font-size:9px}}
+@media(max-width:420px){.brand{letter-spacing:.4px}.sidebar{gap:8px}.nav-item{font-size:10px}.updated{display:none}.summary-grid{grid-template-columns:1fr 1fr}.summary-card{gap:8px}.summary-icon{width:27px;height:27px}.reading-value{font-size:25px}}

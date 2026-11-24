@@ -9,6 +9,7 @@ import { OneHourValidationStore } from './one-hour-validation.mjs';
 import { ZONE, SENSOR_STALE_MS, assessEnvironment } from './environment.mjs';
 import { decideActuator } from './actuator.mjs';
 import { evaluateEnvironmentalAlerts } from './environment-alerts.mjs';
+import { createAlertEmailer } from './alert-email.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 export function validateReading(x) {
@@ -87,6 +88,7 @@ export function createApp({deviceKey, dbPath=':memory:'}) {
   const markThingSpeakImported = db.prepare('INSERT OR IGNORE INTO thingspeak_imports(entryId,importedAt) VALUES(?,?)');
   const forecastEngine = new ForecastEngine();
   const validation = new OneHourValidationStore(db);
+  const alertEmail = createAlertEmailer(db);
   const thingSpeakChannelId = process.env.THINGSPEAK_CHANNEL_ID || '';
   const thingSpeakReadKey = process.env.THINGSPEAK_READ_API_KEY || '';
   const actuatorApiKey = process.env.ACTUATOR_API_KEY || '';
@@ -103,8 +105,16 @@ export function createApp({deviceKey, dbPath=':memory:'}) {
     for (const alert of alerts) {
       const existing = activeEnvironmentAlert.get(alert.key);
       if (existing) updateEnvironmentAlert.run(alert.value, alert.threshold, alert.unit, alert.recommendation, existing.alertId);
-      else insertEnvironmentAlert.run(alert.key, alert.key.startsWith('temperature_') ? 'temperature' : alert.key === 'humidity_high' ? 'humidity' : 'mqRaw',
-        alert.parameter, alert.direction, alert.value, alert.threshold, alert.unit, alert.recommendation, reading.receivedAt || now);
+      else {
+        const result = insertEnvironmentAlert.run(alert.key, alert.key.startsWith('temperature_') ? 'temperature' : alert.key === 'humidity_high' ? 'humidity' : 'mqRaw',
+          alert.parameter, alert.direction, alert.value, alert.threshold, alert.unit, alert.recommendation, reading.receivedAt || now);
+        const value = Number(alert.value).toFixed(alert.unit === 'ADC count' ? 0 : 1);
+        const threshold = Number(alert.threshold).toFixed(alert.unit === 'ADC count' ? 0 : 1);
+        alertEmail.enqueue(`environment:${result.lastInsertRowid}`, {
+          subject: `Data Centre NOC alert: ${alert.parameter} limit crossed`,
+          text: `An environmental threshold was crossed in ${ZONE.name}.\n\n${alert.parameter}: ${value} ${alert.unit}; limit: ${threshold} ${alert.unit}.\n\nRecommended action: ${alert.recommendation}\n\nDetected: ${reading.receivedAt || now}`,
+        });
+      }
     }
   };
   const recordMotion = ({deviceId, receivedAt, motion}) => {
@@ -115,7 +125,13 @@ export function createApp({deviceKey, dbPath=':memory:'}) {
     }
     if(motion===true) {
       if(activeEvent) updateMotionEvent.run(receivedAt,activeEvent.eventId);
-      else insertMotionEvent.run(deviceId,deviceId==='venue-01'?ZONE.zoneId:'unmapped',receivedAt,receivedAt);
+      else {
+        const result = insertMotionEvent.run(deviceId,deviceId==='venue-01'?ZONE.zoneId:'unmapped',receivedAt,receivedAt);
+        alertEmail.enqueue(`motion:${result.lastInsertRowid}`, {
+          subject: `Data Centre NOC review: motion detected in ${ZONE.name}`,
+          text: `The PIR sensor detected motion in ${ZONE.name} at ${receivedAt}. Review the motion event in the dashboard. The sensor does not identify a person or confirm unauthorized access.`,
+        });
+      }
     } else if(activeEvent && motion===false) {
       closeMotionEvent.run(receivedAt,receivedAt,activeEvent.eventId);
     } else if(activeEvent && motion===null) {
@@ -186,7 +202,16 @@ export function createApp({deviceKey, dbPath=':memory:'}) {
   const actuatorCommand = readings => {
     const latest = readings.at(-1) || null;
     const forecast = forecastEngine.assess(readings);
-    return { ...decideActuator(latest, { forecast }), issuedAt: new Date().toISOString(), validForMs: 20_000 };
+    const command = { ...decideActuator(latest, { forecast }), issuedAt: new Date().toISOString(), validForMs: 20_000 };
+    const hour = Math.floor(Date.now() / 3_600_000);
+    for (const warning of command.warnings || []) {
+      const source = warning.source === 'prediction' ? 'one-hour prediction' : 'current reading';
+      alertEmail.enqueue(`warning:${warning.parameter}:${warning.direction}:${warning.threshold}:${hour}`, {
+        subject: `Data Centre NOC warning: ${warning.parameter} approaching limit`,
+        text: `${warning.parameter} is approaching its configured ${warning.direction} limit in ${ZONE.name}.\n\n${source}: ${Number(warning.value).toFixed(warning.unit === 'ADC count' ? 0 : 1)} ${warning.unit}; limit: ${Number(warning.threshold).toFixed(warning.unit === 'ADC count' ? 0 : 1)} ${warning.unit}.\n\nRecommended action: ${warning.recommendation}\n\nReview the dashboard for current conditions and follow-up readings.`,
+      });
+    }
+    return command;
   };
   const body = async req => { let data=''; for await (const chunk of req) { data+=chunk; if(Buffer.byteLength(data)>4096) throw Error('Request too large'); } return JSON.parse(data); };
   const server = http.createServer(async (req,res) => {
@@ -311,6 +336,9 @@ export function createApp({deviceKey, dbPath=':memory:'}) {
     } catch(error) { send(400,{error:error.message==='Request too large'?'Request too large':'Invalid request data'}); }
   });
   server.on('close',()=>db.close());
+  const emailRetry = setInterval(() => { void alertEmail.flush(); }, 60_000);
+  emailRetry.unref();
+  server.on('close',()=>clearInterval(emailRetry));
   server.requestTimeout=10000;
   server.headersTimeout=10000;
   return server;
@@ -319,4 +347,3 @@ if(process.argv[1] && fileURLToPath(import.meta.url)===process.argv[1]) {
   const server=createApp({deviceKey:process.env.DEVICE_API_KEY,dbPath:process.env.DB_PATH||join(root,'data/readings.sqlite')});
   server.listen(Number(process.env.PORT)||3000,'0.0.0.0',()=>console.log('Data centre NOC monitor listening'));
 }
-

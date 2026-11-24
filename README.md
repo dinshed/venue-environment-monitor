@@ -57,3 +57,10 @@ Temperature range -40-80 C, humidity 0-100%, MQ integer 0-1023, motion boolean. 
 
 The NodeMCU reads its centrally computed LED command from GET /api/device/actuator using the X-Actuator-Key request header. The endpoint uses temperature, humidity and MQ-135 only to return green, amber, amber_blink, or red. Motion reviews do not affect the actuator. Set ACTUATOR_API_KEY in Render and the matching macro in the ignored NodeMCU secrets.h before flashing the firmware.
 
+
+
+## Email alerts
+
+The service queues notifications for new environmental threshold breaches, prediction-led warnings, and new PIR motion intervals. Messages are addressed to the two configured project recipients. Warning emails are deduplicated per parameter and hour; failed messages are retried from the outbox.
+
+Configure `RESEND_API_KEY` and `ALERT_EMAIL_FROM` in Render. The sender must be verified by the email provider. Email delivery stays disabled until both settings are present.

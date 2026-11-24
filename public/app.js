@@ -17,7 +17,7 @@ function chart(id,series,fixedMax){
   c.fillStyle='#7a8d81';if(!readings.length)c.fillText('Waiting for sensor readings',pad+15,95);else{c.fillText(new Date(first).toLocaleTimeString(),pad,h-5);const endLabel=new Date(last).toLocaleTimeString();c.fillText(endLabel,Math.max(pad,w-c.measureText(endLabel).width-8),h-5);}
 }
 function draw(){chart('climate',[{key:'temperature',color:'#287d70'},{key:'humidity',color:'#8c70b1'}]);chart('air',[{key:'mqRaw',color:'#c39842'}],1023);}
-const views={overview:['Overview','Environmental overview','Single-zone prototype for live conditions and motion review.'],trends:['Sensor trends','Patterns over time','Review climate readings, experimental MQ-135 response, and PIR samples.'],history:['Data log','The details behind the readings.','Review received measurements and export recent samples.'],validation:['One-hour validation','Experimental forecast history','Review paired one-hour estimates and later readings from this pilot.']};
+const views={overview:['Overview','Environmental overview','Conditions, alerts and one-hour outlook'],trends:['Sensor trends','Patterns over time','Temperature, humidity, air-quality response and motion'],history:['Data log','Sensor readings','Review and export recent samples'],validation:['Forecast validation','One-hour forecast history','Compare predictions with later readings']};
 document.querySelectorAll('[data-view]').forEach(button=>button.addEventListener('click',()=>{
   activeView=button.dataset.view;
   document.querySelectorAll('[data-view]').forEach(b=>{b.classList.toggle('active',b===button);if(b===button)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});
@@ -42,7 +42,7 @@ function telemetry(environment,live,zone,forecast){
   $('currentAlerts').textContent=live?metrics.filter(m=>['below_range','above_range'].includes(m.status)).length:'-';
   const forecastCount=Object.values(forecast?.metrics||{}).filter(metric=>metric.forecast?.state==='ready'&&Number.isFinite(metric.forecast.estimate)).length;
   $('forecastReady').textContent=`${live?forecastCount:0} / 2`;
-  $('zoneName').textContent=zone?.name||'Unmapped device';
+  $('zoneName').textContent=zone?.name?.split(' - ').at(-1)||'Unmapped zone';
   $('historyCount').textContent=`Showing latest ${Math.min(50,readings.length)} of ${readings.length} loaded readings. CSV exports all loaded readings.`;
 }
 function paintActualReading(id,metric,key,rule,digits){
@@ -75,7 +75,7 @@ function renderEnvironment(environment){
   const defs=[
     {key:'temperatureC',title:'Temperature',rule:`${rules.temperatureC?.low??18}-${rules.temperatureC?.high??27} �C`,digits:1},
     {key:'relativeHumidityPct',title:'Relative humidity',rule:`Upper cap ${rules.relativeHumidityPct?.high??50}%`,digits:1},
-    {key:'mq135Raw',title:'MQ-135 raw response',rule:`Provisional alert above ${rules.mq135Raw?.high??600} ADC counts`,digits:0},
+    {key:'mq135Raw',title:'MQ-135 raw response',rule:`above ${rules.mq135Raw?.high??600} ADC counts`,digits:0},
   ];
   $('environmentCards').replaceChildren(...defs.filter(def=>def.key==='mq135Raw').map(def=>{
     const metric=metrics[def.key]||{value:null,status:'missing'};
@@ -85,9 +85,9 @@ function renderEnvironment(environment){
     const title=document.createElement('h3');title.textContent=def.title;
     const reading=document.createElement('article');reading.className='reading-card';reading.dataset.tone=tone;
     const label=document.createElement('p');label.className='reading-label';label.textContent='ACTUAL';
-    const value=document.createElement('h4');value.className='reading-value';value.textContent=Number.isFinite(metric.value)?`${metric.value.toFixed(def.digits)}${metric.unit}`:'Unavailable';
+    const value=document.createElement('h4');value.className='reading-value';value.textContent=Number.isFinite(metric.value)?`${metric.value.toFixed(def.digits)}${def.key==='mq135Raw'?' ':''}${metric.unit}`:'Unavailable';
     const stateText=document.createElement('p');stateText.className='card-status';stateText.textContent=state;
-    const rule=document.createElement('p');rule.className='card-detail';rule.textContent=`Provisional rule: ${def.rule}`;
+    const rule=document.createElement('p');rule.className='card-detail';rule.textContent=def.key==='mq135Raw'?`Provisional limit: ${def.rule}`:`Provisional rule: ${def.rule}`;
     reading.append(label,value,stateText,rule);card.append(title,reading);return card;
   }));
 }
@@ -100,7 +100,7 @@ function renderForecasts(assessment){
     const metric=metrics[key]||{};const forecast=metric.forecast||{};
     const card=$(key==='temperature'?'predictedTemperature':'predictedHumidity');
     card.querySelector('.reading-value').textContent=format(forecast.estimate,key);
-    card.querySelector('.card-detail').textContent=forecast.state==='offline'?'Waiting for fresh readings':forecast.state==='missing'?'Current reading unavailable':'Updated every minute';
+    card.querySelector('.card-detail').textContent=forecast.state==='offline'?'Waiting for fresh readings':forecast.state==='missing'?'Current reading unavailable':'';
   }
 }
 function renderValidation(report){
@@ -152,7 +152,7 @@ function renderEnvironmentalAlerts(alerts=[]){
   $('alertListTitle').textContent=active.length?'Review and acknowledge':'No active breaches';
   if(!active.length){
     const item=document.createElement('p');item.className='environment-alert-empty';
-    item.textContent='No environmental threshold is currently breached. The LED state above reflects the latest temperature, humidity and MQ-135 readings.';
+    item.textContent='No environmental thresholds breached.';
     container.replaceChildren(item);return;
   }
   container.replaceChildren(...active.map(alert=>{
@@ -162,7 +162,7 @@ function renderEnvironmentalAlerts(alerts=[]){
     const value=document.createElement('span');value.textContent=`${Number(alert.value).toFixed(alert.sensor==='mqRaw'?0:1)} ${alert.unit} / limit ${Number(alert.threshold).toFixed(alert.sensor==='mqRaw'?0:1)} ${alert.unit}`;
     head.append(title,value);
     const action=document.createElement('p');action.className='environment-alert-action';action.textContent=alert.recommendation;
-    const status=document.createElement('p');status.className='environment-alert-status';status.textContent=alert.acknowledgedAt?'Cleared by engineer; awaiting a sensor reading back within the limit. The red LED remains on while the breach continues.':'Active - review the recommended response, then clear this alert to acknowledge it.';
+    const status=document.createElement('p');status.className='environment-alert-status';status.textContent=alert.acknowledgedAt?'Acknowledged; LED returns to normal when readings recover.':'Active � take action, then clear to acknowledge.';
     card.append(head,action,status);
     if(!alert.acknowledgedAt){const button=document.createElement('button');button.className='button-secondary';button.type='button';button.dataset.clearAlert=alert.alertId;button.textContent='Clear alert';card.append(button);}
     return card;
@@ -170,9 +170,9 @@ function renderEnvironmentalAlerts(alerts=[]){
 }
 function renderActuator(command){
   const state=command?.state||'unknown';
-  const labels={green:'Green - stable',amber:'Warning',amber_blink:'Blinking amber - review required',red:'Red - environmental limit crossed'};
+  const labels={green:'Green',amber:'Warning',amber_blink:'Blinking amber',red:'Red'};
   const reasons={
-    within_environmental_profile:'Temperature, humidity and MQ-135 response are within their configured limits. Motion review does not affect this light.',
+    within_environmental_profile:'All monitored environmental readings are within limits.',
     approaching_environmental_limit:'A temperature, humidity or MQ-135 reading is approaching its configured limit.',
     sensor_data_stale:'Sensor data is stale; check the device and telemetry path.',
     sensor_data_incomplete:'A required sensor reading is missing; check the sensor path.',
@@ -191,7 +191,7 @@ function renderActuator(command){
     return `${source}: ${w.parameter} at ${value} ${w.unit}, approaching the ${w.direction} limit of ${limit} ${w.unit}. Recommended action: ${w.recommendation}`;
   }).join(' ');
   const specific=command?.alerts?.map(alert=>`${alert.parameter}: ${Number(alert.value).toFixed(alert.unit==='ADC count'?0:1)} ${alert.unit} ${alert.direction} the ${Number(alert.threshold).toFixed(alert.unit==='ADC count'?0:1)} ${alert.unit} limit. ${alert.recommendation}`).join(' ');
-  $('actuatorReason').textContent=warningText||specific||reasons[command?.reason]||'The LED will blink amber when a valid command is unavailable.';
+  $('actuatorReason').textContent=warningText||(specific?'See the active alert below for the parameter and recommended response.':reasons[command?.reason])||'LED command unavailable.';
 }
 async function refresh(){
   if(busy)return;busy=true;
@@ -230,4 +230,3 @@ $('motionEvents').addEventListener('click',async event=>{
 $('export').onclick=()=>{const fields=['receivedAt','zoneId','deviceId','temperature','humidity','mqRaw','motion'];const csv=[fields.join(','),...readings.map(r=>fields.map(f=>r[f]??'').join(','))].join('\r\n');const url=URL.createObjectURL(new Blob([csv],{type:'text/csv'})),a=document.createElement('a');a.href=url;a.download='datacentre-readings.csv';a.click();URL.revokeObjectURL(url);};
 $('validationExport').onclick=()=>{const a=document.createElement('a');a.href='/api/validation/export';a.download='datacentre-one-hour-validation.json';a.click();};
 window.addEventListener('resize',()=>{if(!$('dashboard').hidden)draw();});refresh();setInterval(refresh,5000);
-
