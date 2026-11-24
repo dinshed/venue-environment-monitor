@@ -149,6 +149,23 @@ function renderMotionEvents(events=[]){
     return row;
   }));
 }
+function renderActuator(command){
+  const state=command?.state||'unknown';
+  const labels={green:'Green � stable',amber:'Amber � warning',amber_blink:'Blinking amber � review required',red:'Red � environmental limit crossed'};
+  const reasons={
+    within_environmental_profile:'All fresh environmental readings are within the provisional limits.',
+    approaching_environmental_limit:'A reading is close to a provisional limit.',
+    sensor_data_stale:'Sensor data is stale; check the device and telemetry path.',
+    sensor_data_incomplete:'A required sensor reading is missing; check the sensor path.',
+    no_sensor_data:'No readings are available; check the device and cloud connection.',
+    unreviewed_motion:'A PIR motion interval is awaiting operator review.',
+    environmental_threshold:'A provisional temperature or moisture limit has been crossed.'
+  };
+  $('actuatorCard').dataset.state=state;
+  $('actuatorLabel').textContent=labels[state]||'Command unavailable';
+  $('actuatorReason').textContent=reasons[command?.reason]||'The LED will blink amber when a valid command is unavailable.';
+  $('actuatorCommandState').textContent=state==='unknown'?'Unavailable':state.replace('_',' ');
+}
 async function refresh(){
   if(busy)return;busy=true;
   try{
@@ -159,6 +176,7 @@ async function refresh(){
     const cloudSource=data.source==='ThingSpeak',cloudLive=data.sourceStatus==='live';
     $('connection').textContent=cloudSource?(data.sourceStatus==='stale'?'ThingSpeak cache (upstream unavailable)':age<=45?'ThingSpeak live':last?'ThingSpeak data stale':'Waiting for ThingSpeak data'):age<=45?'Live connection':last?'Sensor offline':'Waiting for device';$('connection').dataset.state=cloudLive&&age<=45?'live':last?'offline':'waiting';$('updated').textContent=last?new Date(last.receivedAt).toLocaleString():'No readings received';
     telemetry(data.environment,age<=45,data.zone,data.forecast);
+    renderActuator(data.actuator);
     renderEnvironment(data.environment);
     renderForecasts(data.forecast);
     renderMotionEvents(eventData.events);
@@ -173,3 +191,4 @@ $('logout').onclick=async()=>{await fetch('/api/logout',{method:'POST'});reading
 $('export').onclick=()=>{const fields=['receivedAt','zoneId','deviceId','temperature','humidity','mqRaw','motion'];const csv=[fields.join(','),...readings.map(r=>fields.map(f=>r[f]??'').join(','))].join('\r\n');const url=URL.createObjectURL(new Blob([csv],{type:'text/csv'})),a=document.createElement('a');a.href=url;a.download='datacentre-readings.csv';a.click();URL.revokeObjectURL(url);};
 $('validationExport').onclick=()=>{const a=document.createElement('a');a.href='/api/validation/export';a.download='datacentre-one-hour-validation.json';a.click();};
 window.addEventListener('resize',()=>{if(!$('dashboard').hidden)draw();});refresh();setInterval(refresh,5000);
+

@@ -15,7 +15,10 @@ services:
         value: "3594306"
       - key: THINGSPEAK_READ_API_KEY
         sync: false
+      - key: ACTUATOR_API_KEY
+        sync: false
       - key: DEVICE_API_KEY
         generateValue: true
       - key: DASHBOARD_PASSWORD
         generateValue: true
+

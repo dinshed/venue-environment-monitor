@@ -11,6 +11,16 @@
 #include "secrets.h"
 #include "cert_bundle.h"
 
+#ifndef THINGSPEAK_WRITE_API_KEY
+#define THINGSPEAK_WRITE_API_KEY ""
+#endif
+#ifndef ACTUATOR_API_KEY
+#define ACTUATOR_API_KEY ""
+#endif
+#ifndef ACTUATOR_COMMAND_URL
+#define ACTUATOR_COMMAND_URL "https://venue-environment-monitor.onrender.com/api/device/actuator"
+#endif
+
 #define DHT_PIN D2
 #define DHT_TYPE DHT22
 
@@ -25,8 +35,14 @@ unsigned long lastReading = 0;
 unsigned long lastMqReceived = 0;
 unsigned long lastWifiReport = 0;
 unsigned long lastUpload = 0;
+unsigned long lastActuatorPoll = 0;
+unsigned long lastActuatorResponse = 0;
+unsigned long lastAmberToggle = 0;
 BearSSL::CertStore certStore;
 bool certificatesReady = false;
+String actuatorState;
+bool amberOn = false;
+bool redCommandLatched = false;
 
 bool prepareCertificates() {
   if (!LittleFS.begin()) return false;
@@ -56,31 +72,108 @@ bool prepareCertificates() {
   return count > 0;
 }
 
+void appendFormField(String& body, const char* name, String value,
+                     bool& hasField) {
+  if (hasField) body += '&';
+  body += name;
+  body += '=';
+  body += value;
+  hasField = true;
+}
+
 void uploadReading(float temperature, float humidity, bool dhtValid,
                    bool pirReady, bool motion, bool mqFresh, int mqValue) {
   if (WiFi.status() != WL_CONNECTED) return;
+  if (strlen(THINGSPEAK_WRITE_API_KEY) == 0) {
+    Serial.println("ThingSpeak paused: add THINGSPEAK_WRITE_API_KEY to secrets.h");
+    return;
+  }
   if (!certificatesReady) { Serial.println("Cloud paused: certificate store unavailable"); return; }
   if (time(nullptr) < 1700000000) { Serial.println("Cloud paused: waiting for network time"); return; }
   BearSSL::WiFiClientSecure client;
   client.setCertStore(&certStore);
   HTTPClient http;
   http.setTimeout(4000);
-  String url = String("https://") + API_HOST + "/api/readings";
-  if (!http.begin(client, url)) return;
-  http.addHeader("Content-Type", "application/json");
-  http.addHeader("X-API-Key", DEVICE_API_KEY);
-  String json = "{\"deviceId\":\"venue-01\",\"temperature\":";
-  json += dhtValid ? String(temperature, 1) : String("null");
-  json += ",\"humidity\":";
-  json += dhtValid ? String(humidity, 1) : String("null");
-  json += ",\"mqRaw\":";
-  json += mqFresh ? String(mqValue) : String("null");
-  json += ",\"motion\":";
-  json += pirReady ? (motion ? "true" : "false") : "null";
-  json += "}";
-  int status = http.POST(json);
-  Serial.printf("Cloud upload status: %d\n", status);
+  if (!http.begin(client, "https://api.thingspeak.com/update.json")) return;
+  http.addHeader("Content-Type", "application/x-www-form-urlencoded");
+  http.addHeader("THINGSPEAKAPIKEY", THINGSPEAK_WRITE_API_KEY);
+
+  // Channel contract: field1 temperature C; field2 relative humidity %;
+  // field3 experimental MQ-135 raw ADC count; field4 PIR state 0/1.
+  String body;
+  bool hasField = false;
+  if (dhtValid) {
+    appendFormField(body, "field1", String(temperature, 1), hasField);
+    appendFormField(body, "field2", String(humidity, 1), hasField);
+  }
+  if (mqFresh) appendFormField(body, "field3", String(mqValue), hasField);
+  if (pirReady) appendFormField(body, "field4", motion ? "1" : "0", hasField);
+  if (!hasField) {
+    Serial.println("ThingSpeak skipped: no valid sensor fields");
+    http.end();
+    return;
+  }
+
+  int status = http.POST(body);
+  String response = status > 0 ? http.getString() : String("");
+  Serial.printf("ThingSpeak HTTP status: %d", status);
+  if (status == HTTP_CODE_OK && response.length() > 0) {
+    Serial.print(" | response: ");
+    Serial.print(response);
+  }
+  Serial.println();
   http.end();
+}
+
+bool readJsonState(const String& payload, String& state) {
+  const int key = payload.indexOf("\"state\"");
+  if (key < 0) return false;
+  const int colon = payload.indexOf(':', key);
+  const int start = payload.indexOf('"', colon + 1);
+  const int end = start < 0 ? -1 : payload.indexOf('"', start + 1);
+  if (start < 0 || end < 0) return false;
+  const String candidate = payload.substring(start + 1, end);
+  if (candidate != "green" && candidate != "amber" &&
+      candidate != "amber_blink" && candidate != "red") return false;
+  state = candidate;
+  return true;
+}
+
+void pollActuatorCommand() {
+  if (WiFi.status() != WL_CONNECTED || !certificatesReady ||
+      strlen(ACTUATOR_API_KEY) == 0) return;
+
+  BearSSL::WiFiClientSecure client;
+  client.setCertStore(&certStore);
+  HTTPClient http;
+  http.setTimeout(4000);
+  if (!http.begin(client, ACTUATOR_COMMAND_URL)) return;
+  http.addHeader("X-Actuator-Key", ACTUATOR_API_KEY);
+  const int status = http.GET();
+  if (status == HTTP_CODE_OK) {
+    String nextState;
+    if (readJsonState(http.getString(), nextState)) {
+      actuatorState = nextState;
+      redCommandLatched = nextState == "red";
+      lastActuatorResponse = millis();
+    }
+  }
+  http.end();
+}
+
+void applyActuatorLeds() {
+  const bool commandFresh = lastActuatorResponse != 0 &&
+                            millis() - lastActuatorResponse <= 20000;
+  const String state = redCommandLatched ? String("red") :
+                       commandFresh ? actuatorState : String("amber_blink");
+  const bool blinking = state == "amber_blink";
+  if (blinking && millis() - lastAmberToggle >= 500) {
+    lastAmberToggle = millis();
+    amberOn = !amberOn;
+  }
+  digitalWrite(GREEN_LED, state == "green" ? HIGH : LOW);
+  digitalWrite(AMBER_LED, (state == "amber" || (blinking && amberOn)) ? HIGH : LOW);
+  digitalWrite(RED_LED, state == "red" ? HIGH : LOW);
 }
 
 bool motionDetected = false;
@@ -176,11 +269,9 @@ void loop() {
     bool mqFresh = mqReceived &&
                    (millis() - lastMqReceived < 10000);
 
-    // Test indicators; cloud alert control will be added later.
-    digitalWrite(GREEN_LED,
-                 pirReady && motionDetected ? HIGH : LOW);
-    digitalWrite(AMBER_LED, dhtValid && mqFresh ? LOW : HIGH);
-    digitalWrite(RED_LED, LOW);
+    // Render centrally decides the indicator state. Amber blinks if commands
+    // stop arriving, making loss of the control path visible at the device.
+    applyActuatorLeds();
 
     if (dhtValid) {
       Serial.print("Temperature: ");
@@ -214,5 +305,12 @@ void loop() {
     }
   }
 
+  if (millis() - lastActuatorPoll >= 5000) {
+    lastActuatorPoll = millis();
+    pollActuatorCommand();
+  }
+
+  applyActuatorLeds();
   delay(5);
 }
+

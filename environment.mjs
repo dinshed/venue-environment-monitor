@@ -9,8 +9,8 @@ export const ZONE = Object.freeze({
 });
 
 export const ENVIRONMENT_RULES = Object.freeze({
-  temperatureC: Object.freeze({ low: 18, high: 27, unit: '°C', label: 'Equipment-inlet temperature' }),
-  dewPointC: Object.freeze({ low: -9, high: 15, unit: '°C', label: 'Calculated dew point' }),
+  temperatureC: Object.freeze({ low: 18, high: 27, unit: '�C', label: 'Equipment-inlet temperature' }),
+  dewPointC: Object.freeze({ low: -9, high: 15, unit: '�C', label: 'Calculated dew point' }),
   relativeHumidityPct: Object.freeze({ high: 50, unit: '%', label: 'Relative humidity cap' }),
 });
 
@@ -79,3 +79,4 @@ export function assessEnvironment(reading, now = Date.now()) {
     note: 'Provisional project limits. Confirm the applicable ASHRAE guidance and sensor location before operational interpretation.',
   };
 }
+

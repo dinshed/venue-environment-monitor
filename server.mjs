@@ -7,6 +7,7 @@ import { timingSafeEqual, randomBytes, createHmac } from 'node:crypto';
 import { ForecastEngine } from './forecast.mjs';
 import { OneHourValidationStore } from './one-hour-validation.mjs';
 import { ZONE, assessEnvironment } from './environment.mjs';
+import { decideActuator } from './actuator.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 export function validateReading(x) {
@@ -60,12 +61,15 @@ export function createApp({deviceKey, dashboardPassword, dbPath=':memory:', secu
   const recentMotionEvents = db.prepare('SELECT * FROM motion_events WHERE zoneId=? ORDER BY eventId DESC LIMIT ?');
   const findMotionEvent = db.prepare('SELECT eventId FROM motion_events WHERE eventId=?');
   const reviewMotionEvent = db.prepare("UPDATE motion_events SET reviewState='reviewed',reviewedAt=? WHERE eventId=?");
+  const unreviewedMotionCount = db.prepare("SELECT COUNT(*) AS count FROM motion_events WHERE zoneId=? AND reviewState='new'");
   const expireStaleMotionEvents = db.prepare("UPDATE motion_events SET status='interrupted' WHERE status='active' AND lastSeenAt<?");
   const markThingSpeakImported = db.prepare('INSERT OR IGNORE INTO thingspeak_imports(entryId,importedAt) VALUES(?,?)');
   const forecastEngine = new ForecastEngine();
   const validation = new OneHourValidationStore(db);
   const thingSpeakChannelId = process.env.THINGSPEAK_CHANNEL_ID || '';
   const thingSpeakReadKey = process.env.THINGSPEAK_READ_API_KEY || '';
+  const actuatorApiKey = process.env.ACTUATOR_API_KEY || '';
+  let redActuatorLatched = false;
   let thingSpeakCache = null;
   let thingSpeakCachedAt = 0;
   const recordMotion = ({deviceId, receivedAt, motion}) => {
@@ -141,6 +145,13 @@ export function createApp({deviceKey, dashboardPassword, dbPath=':memory:', secu
     const device=latestDevice.get()?.deviceId;
     return forecastEngine.assess(device?forDevice.all(device).reverse():[]);
   };
+  const actuatorCommand = readings => {
+    const latest = readings.at(-1) || null;
+    const unreviewed = Number(unreviewedMotionCount.get(ZONE.zoneId)?.count || 0) > 0;
+    const decision = decideActuator(latest, { unreviewedMotion: unreviewed, redLatched: redActuatorLatched });
+    redActuatorLatched = decision.redLatched;
+    return { ...decision, issuedAt: new Date().toISOString(), validForMs: 20_000 };
+  };
   let loginWindow = Date.now(), loginAttempts = 0;
   const body = async req => { let data=''; for await (const chunk of req) { data+=chunk; if(Buffer.byteLength(data)>4096) throw Error('Request too large'); } return JSON.parse(data); };
   const server = http.createServer(async (req,res) => {
@@ -192,6 +203,7 @@ export function createApp({deviceKey, dashboardPassword, dbPath=':memory:', secu
               environment: assessEnvironment(latest),
               forecast: forecastEngine.assess(cloud.readings),
               validation: validation.summary('venue-01'),
+              actuator: actuatorCommand(cloud.readings),
               source: 'ThingSpeak',
               sourceStatus: cloud.status,
               channelId: thingSpeakChannelId,
@@ -206,6 +218,7 @@ export function createApp({deviceKey, dashboardPassword, dbPath=':memory:', secu
                 environment: assessEnvironment(latest),
                 forecast: forecastEngine.assess(thingSpeakCache),
                 validation: validation.summary('venue-01'),
+                actuator: actuatorCommand(thingSpeakCache),
                 source: 'ThingSpeak',
                 sourceStatus: 'stale',
                 channelId: thingSpeakChannelId,
@@ -233,6 +246,15 @@ export function createApp({deviceKey, dashboardPassword, dbPath=':memory:', secu
         const limit=Math.max(1,Math.min(100,Number(url.searchParams.get('limit'))||50));
         return send(200,{events:recentMotionEvents.all(ZONE.zoneId,Math.floor(limit)),zone:ZONE,
           note:'PIR motion intervals require NOC review. They do not identify a person or confirm unauthorized access.'});
+      }
+      if(req.method==='GET' && url.pathname==='/api/device/actuator') {
+        if(!actuatorApiKey || !equal(req.headers['x-actuator-key'],actuatorApiKey)) return send(401,{error:'Invalid actuator key'});
+        try {
+          const cloud = await readThingSpeak();
+          return send(200,{sourceStatus:cloud.status,command:actuatorCommand(cloud.readings)});
+        } catch {
+          return send(503,{error:'Actuator decision unavailable; use local amber review fallback'});
+        }
       }
       const reviewMatch=req.method==='POST' && url.pathname.match(/^\/api\/events\/(\d+)\/review$/);
       if(reviewMatch) {
@@ -265,3 +287,4 @@ if(process.argv[1] && fileURLToPath(import.meta.url)===process.argv[1]) {
   const server=createApp({deviceKey:process.env.DEVICE_API_KEY,dashboardPassword:process.env.DASHBOARD_PASSWORD,dbPath:process.env.DB_PATH||join(root,'data/readings.sqlite'),secure:process.env.NODE_ENV==='production'});
   server.listen(Number(process.env.PORT)||3000,'0.0.0.0',()=>console.log('Data centre NOC monitor listening'));
 }
+
