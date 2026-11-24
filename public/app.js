@@ -52,8 +52,8 @@ function renderEnvironment(environment){
   $('environmentStatus').textContent=statusLabels[status]||'Status unavailable';
   $('environmentHeading').textContent=environment?.zone?.name||'Zone conditions.';
   const summary={
-    normal:'Current readings are within the configured provisional temperature and moisture rules. This is not a guarantee of equipment safety.',
-    current_alert:'One or more current readings are outside a provisional project rule. Review the affected measurement and confirm sensor location.',
+    normal:'Temperature, relative humidity and MQ-135 response are within their provisional actuator limits. Dew point is displayed for reference only.',
+    current_alert:'A temperature, relative-humidity or MQ-135 threshold is crossed. The alert card names the measurement and recommended response.',
     stale:'The latest cloud receipt is older than the freshness limit. Treat the environmental status as unavailable until new readings arrive.',
     incomplete:'One or more environmental inputs are unavailable, so the profile cannot be fully assessed.',
     missing:'Environmental inputs are unavailable, so the profile cannot be assessed.',
@@ -63,22 +63,24 @@ function renderEnvironment(environment){
   $('environmentSummary').textContent=summary[status]||'Environmental status is unavailable.';
   $('forecastTime').textContent='One-hour forecasts refresh every minute from the latest ThingSpeak readings.';
   const metrics=environment?.metrics||{};
+  const rules=environment?.rules||{};
   const defs=[
-    {key:'temperatureC',title:'Temperature',rule:'18-27 C',digits:1},
-    {key:'relativeHumidityPct',title:'Relative humidity',rule:'Upper cap 50%',digits:1},
-    {key:'dewPointC',title:'Calculated dew point',rule:'-9 to +15 C',digits:1}
+    {key:'temperatureC',title:'Temperature',rule:`${rules.temperatureC?.low??18}-${rules.temperatureC?.high??27} °C`,digits:1},
+    {key:'relativeHumidityPct',title:'Relative humidity',rule:`Upper cap ${rules.relativeHumidityPct?.high??50}%`,digits:1},
+    {key:'mq135Raw',title:'MQ-135 raw response',rule:`Provisional alert above ${rules.mq135Raw?.high??600} ADC counts`,digits:0},
+    {key:'dewPointC',title:'Calculated dew point',rule:'Monitor only; does not control the actuator',digits:1}
   ];
   $('environmentCards').replaceChildren(...defs.map(def=>{
     const metric=metrics[def.key]||{value:null,status:'missing'};
-    const tone=metric.status==='within_range'?'green':['above_range','below_range'].includes(metric.status)?'red':metric.status==='stale'?'amber':'neutral';
-    const state=metric.status==='within_range'?'Within provisional range':metric.status==='below_range'?'Below provisional range':metric.status==='above_range'?'Above provisional range':metric.status==='stale'?'Stale':'Unavailable';
+    const tone=metric.status==='within_range'?'green':['above_range','below_range'].includes(metric.status)&&def.key!=='dewPointC'?'red':metric.status==='stale'?'amber':'neutral';
+    const state=metric.status==='within_range'?'Within range':metric.status==='below_range'?(def.key==='dewPointC'?'Below reference range':'Below provisional limit'):metric.status==='above_range'?(def.key==='dewPointC'?'Above reference range':'Above provisional limit'):metric.status==='stale'?'Stale':'Unavailable';
     const card=document.createElement('section');card.className='sensor-comparison';
     const title=document.createElement('h3');title.textContent=def.title;
     const reading=document.createElement('article');reading.className='reading-card';reading.dataset.tone=tone;
     const label=document.createElement('p');label.className='reading-label';label.textContent='LATEST VALUE';
     const value=document.createElement('h4');value.className='reading-value';value.textContent=Number.isFinite(metric.value)?`${metric.value.toFixed(def.digits)}${metric.unit}`:'Unavailable';
     const stateText=document.createElement('p');stateText.className='card-status';stateText.textContent=state;
-    const rule=document.createElement('p');rule.className='card-detail';rule.textContent=`Provisional rule: ${def.rule}`;
+    const rule=document.createElement('p');rule.className='card-detail';rule.textContent=`${def.key==='dewPointC'?'Reference:':'Provisional rule:'} ${def.rule}`;
     reading.append(label,value,stateText,rule);card.append(title,reading);return card;
   }));
 }
@@ -128,6 +130,9 @@ function renderValidation(report){
 }
 function renderMotionEvents(events=[]){
   const container=$('motionEvents');
+  const awaiting=events.filter(event=>event.reviewState!=='reviewed').length;
+  $('motionReviewCount').textContent=awaiting?`${awaiting} to review`:'All reviewed';
+  $('motionReviewSummary').textContent=events.length?`${events.length} recent motion intervals. Motion does not affect the LED.`:'No motion intervals recorded.';
   if(!events.length){container.replaceChildren(Object.assign(document.createElement('p'),{className:'muted-meta',textContent:'No PIR motion intervals have been recorded.'}));return;}
   const statusLabels={active:'Active motion',cleared:'Motion cleared',interrupted:'Data interrupted'};
   container.replaceChildren(...events.map(event=>{
@@ -142,24 +147,46 @@ function renderMotionEvents(events=[]){
     const review=document.createElement('span');review.className='motion-review-state';review.textContent=event.reviewState==='reviewed'?`Reviewed ${event.reviewedAt?new Date(event.reviewedAt).toLocaleString():''}`:'Awaiting NOC review';
     details.append(title,zone,time,review);
     row.append(details);
+    const close=document.createElement('button');close.className='button-secondary';close.type='button';close.dataset.reviewEvent=event.eventId;
+    close.textContent=event.reviewState==='reviewed'?'Review closed':'Close review';close.disabled=event.reviewState==='reviewed';row.append(close);
     return row;
+  }));
+}
+function renderEnvironmentalAlerts(alerts=[]){
+  const panel=$('alertPanel'),container=$('environmentAlerts');
+  const active=alerts.filter(alert=>alert.status==='active');
+  panel.hidden=active.length===0;
+  $('alertCount').textContent=`${active.length} active`;
+  $('currentAlerts').textContent=active.length;
+  if(!active.length){container.replaceChildren();return;}
+  container.replaceChildren(...active.map(alert=>{
+    const card=document.createElement('article');card.className='environment-alert';card.dataset.acknowledged=alert.acknowledgedAt?'true':'false';
+    const head=document.createElement('div');head.className='environment-alert-head';
+    const title=document.createElement('strong');title.textContent=`${alert.parameter} ${alert.direction} limit`;
+    const value=document.createElement('span');value.textContent=`${Number(alert.value).toFixed(alert.sensor==='mqRaw'?0:1)} ${alert.unit} / limit ${Number(alert.threshold).toFixed(alert.sensor==='mqRaw'?0:1)} ${alert.unit}`;
+    head.append(title,value);
+    const action=document.createElement('p');action.className='environment-alert-action';action.textContent=alert.recommendation;
+    const status=document.createElement('p');status.className='environment-alert-status';status.textContent=alert.acknowledgedAt?'Cleared by engineer; awaiting a sensor reading back within the limit. The red LED remains on while the breach continues.':'Active — review the recommended response, then clear this alert to acknowledge it.';
+    card.append(head,action,status);
+    if(!alert.acknowledgedAt){const button=document.createElement('button');button.className='button-secondary';button.type='button';button.dataset.clearAlert=alert.alertId;button.textContent='Clear alert';card.append(button);}
+    return card;
   }));
 }
 function renderActuator(command){
   const state=command?.state||'unknown';
-  const labels={green:'Green � stable',amber:'Amber � warning',amber_blink:'Blinking amber � review required',red:'Red � environmental limit crossed'};
+  const labels={green:'Green — stable',amber:'Amber — warning',amber_blink:'Blinking amber — review required',red:'Red — environmental limit crossed'};
   const reasons={
-    within_environmental_profile:'All fresh environmental readings are within the provisional limits.',
-    approaching_environmental_limit:'A reading is close to a provisional limit.',
+    within_environmental_profile:'Temperature, humidity and MQ-135 response are within their configured limits. Motion review does not affect this light.',
+    approaching_environmental_limit:'A temperature, humidity or MQ-135 reading is approaching its configured limit.',
     sensor_data_stale:'Sensor data is stale; check the device and telemetry path.',
     sensor_data_incomplete:'A required sensor reading is missing; check the sensor path.',
     no_sensor_data:'No readings are available; check the device and cloud connection.',
-    unreviewed_motion:'A PIR motion interval is awaiting operator review.',
-    environmental_threshold:'A provisional temperature or moisture limit has been crossed.'
+    environmental_threshold:'One or more environmental limits are crossed. Follow the sensor-specific action listed below.'
   };
   $('actuatorCard').dataset.state=state;
   $('actuatorLabel').textContent=labels[state]||'Command unavailable';
-  $('actuatorReason').textContent=reasons[command?.reason]||'The LED will blink amber when a valid command is unavailable.';
+  const specific=command?.alerts?.map(alert=>`${alert.parameter}: ${Number(alert.value).toFixed(alert.unit==='ADC count'?0:1)} ${alert.unit} ${alert.direction} the ${Number(alert.threshold).toFixed(alert.unit==='ADC count'?0:1)} ${alert.unit} limit. ${alert.recommendation}`).join(' ');
+  $('actuatorReason').textContent=specific||reasons[command?.reason]||'The LED will blink amber when a valid command is unavailable.';
   $('actuatorCommandState').textContent=state==='unknown'?'Unavailable':state.replace('_',' ');
 }
 async function refresh(){
@@ -173,6 +200,7 @@ async function refresh(){
     $('connection').textContent=cloudSource?(data.sourceStatus==='stale'?'ThingSpeak cache (upstream unavailable)':age<=45?'ThingSpeak live':last?'ThingSpeak data stale':'Waiting for ThingSpeak data'):age<=45?'Live connection':last?'Sensor offline':'Waiting for device';$('connection').dataset.state=cloudLive&&age<=45?'live':last?'offline':'waiting';$('updated').textContent=last?new Date(last.receivedAt).toLocaleString():'No readings received';
     telemetry(data.environment,age<=45,data.zone,data.forecast);
     renderActuator(data.actuator);
+    renderEnvironmentalAlerts(data.alerts||[]);
     renderEnvironment(data.environment);
     renderForecasts(data.forecast);
     renderMotionEvents(eventData.events);
@@ -181,7 +209,18 @@ async function refresh(){
     $('rows').replaceChildren(...readings.slice(-50).reverse().map(r=>{const tr=document.createElement('tr');for(const value of [new Date(r.receivedAt).toLocaleString(),r.zoneId||r.deviceId,r.temperature===null?'-':r.temperature.toFixed(1),r.humidity===null?'-':r.humidity.toFixed(1),r.mqRaw??'-',r.motion===null?'Unknown':r.motion?'Detected':'Quiet']){const td=document.createElement('td');td.textContent=value;tr.append(td);}return tr;}));if(activeView==='trends')draw();
   }catch(error){const cloudError=error instanceof Error&&error.message.startsWith('ThingSpeak');$('connection').textContent=cloudError?'ThingSpeak unavailable':'Connection interrupted';$('connection').dataset.state='offline';$('notice').textContent=cloudError?`${error.message} Displayed readings may be stale.`:'Dashboard cannot reach the server. Displayed readings may be stale.';telemetry(null,false,null,null);renderEnvironment({status:'stale',metrics:{}});renderForecasts(null);}finally{busy=false;}
 }
+$('environmentAlerts').addEventListener('click',async event=>{
+  const button=event.target.closest('[data-clear-alert]');if(!button)return;
+  button.disabled=true;
+  try{const response=await fetch(`/api/alerts/${button.dataset.clearAlert}/clear`,{method:'POST'});if(!response.ok)throw Error('Could not clear the alert.');await refresh();}
+  catch(error){button.disabled=false;$('notice').textContent=error.message;}
+});
+$('motionEvents').addEventListener('click',async event=>{
+  const button=event.target.closest('[data-review-event]');if(!button)return;
+  button.disabled=true;
+  try{const response=await fetch(`/api/events/${button.dataset.reviewEvent}/review`,{method:'POST'});if(!response.ok)throw Error('Could not close the motion review.');await refresh();}
+  catch(error){button.disabled=false;$('notice').textContent=error.message;}
+});
 $('export').onclick=()=>{const fields=['receivedAt','zoneId','deviceId','temperature','humidity','mqRaw','motion'];const csv=[fields.join(','),...readings.map(r=>fields.map(f=>r[f]??'').join(','))].join('\r\n');const url=URL.createObjectURL(new Blob([csv],{type:'text/csv'})),a=document.createElement('a');a.href=url;a.download='datacentre-readings.csv';a.click();URL.revokeObjectURL(url);};
 $('validationExport').onclick=()=>{const a=document.createElement('a');a.href='/api/validation/export';a.download='datacentre-one-hour-validation.json';a.click();};
 window.addEventListener('resize',()=>{if(!$('dashboard').hidden)draw();});refresh();setInterval(refresh,5000);
-
