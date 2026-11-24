@@ -12,7 +12,7 @@ Before enabling the command path, set one random ACTUATOR_API_KEY value in the R
 
 ## Current hardware path
 
-Uno MQ-135 → laptop USB bridge → NodeMCU. NodeMCU combines MQ raw readings with its DHT22/PIR readings and uploads over HTTPS every 15 seconds. Keep the laptop bridge running. PIR requires 60 seconds to settle; unknown readings are sent as null, never zero. MQ data older than 10 seconds is marked missing. This is not a calibrated CO₂ or safety monitoring system.
+Uno MQ-135  laptop USB bridge  NodeMCU. NodeMCU combines MQ raw readings with its DHT22/PIR readings and uploads over HTTPS every 15 seconds. Keep the laptop bridge running. PIR requires 60 seconds to settle; unknown readings are sent as null, never zero. MQ data older than 10 seconds is marked missing. This is not a calibrated CO2 or safety monitoring system.
 
 ## Local run
 
@@ -43,7 +43,7 @@ Certificate setup references: [ESP8266 certificate store example](https://github
 
 ## Target cloud and visualization
 
-Private ThingSpeak channel 3594306 is configured for temperature (C), relative humidity (%), MQ-135 raw ADC response (0-1023), and PIR motion (0/1). Keep channel write/read keys out of source control. The Render server reads ThingSpeak with a server-side read key and provides normalized data to the public, read-only dashboard; do not expose the key in browser code. Configure `THINGSPEAK_READ_API_KEY` in Render to enable the proxy. Packet Tracer models the network topology separately and does not transport the live data.
+Private ThingSpeak channel 3594306 is configured for temperature (C), relative humidity (%), MQ-135 raw ADC response (0-1023), and PIR motion (0/1). Keep channel write/read keys out of source control. The Render server reads ThingSpeak with a server-side read key and provides normalized data to the public dashboard; do not expose the key in browser code. The feed proxy requests at most 100 records because ThingSpeak caches larger JSON feed responses for up to five minutes. Configure `THINGSPEAK_READ_API_KEY` in Render to enable the proxy. Packet Tracer models the network topology separately and does not transport the live data.
 
 ## API
 
@@ -53,6 +53,7 @@ Private ThingSpeak channel 3594306 is configured for temperature (C), relative h
 {"deviceId":"venue-01","temperature":24.5,"humidity":60,"mqRaw":320,"motion":true}
 ```
 
-Temperature range -40-80 C, humidity 0-100%, MQ integer 0-1023, motion boolean. Each measurement may be null when unavailable. `GET /api/readings`, `GET /api/events?type=motion`, and `GET /api/validation/export` are public. The local implementation adds `POST /api/alerts/:id/clear` to acknowledge an environmental alert and `POST /api/events/:id/review` to close a PIR review. Those two POST routes have no authentication, so confirm public write access before publishing them. `POST /api/readings` and `GET /api/device/actuator` remain protected by their device and actuator keys. The ThingSpeak Read API Key remains server-side.
+Temperature range -40-80 C, humidity 0-100%, MQ integer 0-1023, motion boolean. Each measurement may be null when unavailable. `GET /api/readings`, `GET /api/events?type=motion`, and `GET /api/validation/export` are public. `POST /api/alerts/:id/clear` acknowledges an environmental alert and `POST /api/events/:id/review` closes a PIR review; these actions are also public, as approved for this project. Anyone with the dashboard URL can submit them. `POST /api/readings` and `GET /api/device/actuator` remain protected by their device and actuator keys. The ThingSpeak Read API Key remains server-side.
 
-The NodeMCU reads its centrally computed LED command from GET /api/device/actuator using the X-Actuator-Key request header. The endpoint uses the latest ThingSpeak record and unreviewed motion events to return green, amber, amber_blink, or red. Set ACTUATOR_API_KEY in Render and the matching macro in the ignored NodeMCU secrets.h before flashing the firmware.
+The NodeMCU reads its centrally computed LED command from GET /api/device/actuator using the X-Actuator-Key request header. The endpoint uses temperature, humidity and MQ-135 only to return green, amber, amber_blink, or red. Motion reviews do not affect the actuator. Set ACTUATOR_API_KEY in Render and the matching macro in the ignored NodeMCU secrets.h before flashing the firmware.
+
