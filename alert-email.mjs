@@ -1,4 +1,4 @@
-const recipients = ['u4073637@uel.ac.uk', 'u4074222@uel.ac.uk'];
+const recipients = ['nwaogugolden1@gmail.com'];
 
 export function createAlertEmailer(db) {
   db.exec(`CREATE TABLE IF NOT EXISTS alert_email_outbox(
