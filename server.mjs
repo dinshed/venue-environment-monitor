@@ -127,10 +127,6 @@ export function createApp({deviceKey, dbPath=':memory:'}) {
       if(activeEvent) updateMotionEvent.run(receivedAt,activeEvent.eventId);
       else {
         const result = insertMotionEvent.run(deviceId,deviceId==='venue-01'?ZONE.zoneId:'unmapped',receivedAt,receivedAt);
-        alertEmail.enqueue(`motion:${result.lastInsertRowid}`, {
-          subject: `Data Centre NOC review: motion detected in ${ZONE.name}`,
-          text: `The PIR sensor detected motion in ${ZONE.name} at ${receivedAt}. Review the motion event in the dashboard. The sensor does not identify a person or confirm unauthorized access.`,
-        });
       }
     } else if(activeEvent && motion===false) {
       closeMotionEvent.run(receivedAt,receivedAt,activeEvent.eventId);
@@ -204,13 +200,6 @@ export function createApp({deviceKey, dbPath=':memory:'}) {
     const forecast = forecastEngine.assess(readings);
     const command = { ...decideActuator(latest, { forecast }), issuedAt: new Date().toISOString(), validForMs: 20_000 };
     const hour = Math.floor(Date.now() / 3_600_000);
-    for (const warning of command.warnings || []) {
-      const source = warning.source === 'prediction' ? 'one-hour prediction' : 'current reading';
-      alertEmail.enqueue(`warning:${warning.parameter}:${warning.direction}:${warning.threshold}:${hour}`, {
-        subject: `Data Centre NOC warning: ${warning.parameter} approaching limit`,
-        text: `${warning.parameter} is approaching its configured ${warning.direction} limit in ${ZONE.name}.\n\n${source}: ${Number(warning.value).toFixed(warning.unit === 'ADC count' ? 0 : 1)} ${warning.unit}; limit: ${Number(warning.threshold).toFixed(warning.unit === 'ADC count' ? 0 : 1)} ${warning.unit}.\n\nRecommended action: ${warning.recommendation}\n\nReview the dashboard for current conditions and follow-up readings.`,
-      });
-    }
     return command;
   };
   const body = async req => { let data=''; for await (const chunk of req) { data+=chunk; if(Buffer.byteLength(data)>4096) throw Error('Request too large'); } return JSON.parse(data); };
